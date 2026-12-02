@@ -1,64 +1,65 @@
 # YouTube Music Control
 
-> **Android cihazınızdan YouTube Music'i yerel ağ üzerinden kontrol edin**
+> **Android ve iOS cihazınızdan aynı Wi-Fi ağındaki YouTube Music (Pear Desktop) uygulamasını kontrol edin**
 
-[![App Screenshot](https://i.hizliresim.com/5o9vwdk.jpeg)](https://hizliresim.com/5o9vwdk)
+| Şimdi Çalıyor | Otomatik Ağ Keşfi | Şarkı Arama | Ayarlar & Bağlantı |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/home.png" alt="Şimdi Çalıyor" width="210" /> | <img src="docs/screenshots/network-discovery.png" alt="Ağdaki Sunucular" width="210" /> | <img src="docs/screenshots/search.png" alt="Şarkı Arama" width="210" /> | <img src="docs/screenshots/settings.png" alt="Ayarlar" width="210" /> |
 
-[Pear Desktop](https://github.com/pear-devs/pear-desktop) (HTTP API destekli YouTube Music masaüstü istemcisi) ile çalışan Flutter tabanlı uzaktan kumanda uygulaması. Telefonunuzdan şarkı değiştirin, arama yapın, sırayı görüntüleyin ve daha fazlasını yapın.
+[Pear Desktop](https://github.com/pear-devs/pear-desktop) (HTTP & WebSocket API destekli YouTube Music masaüstü istemcisi) ile çalışan Flutter tabanlı uzaktan kumanda uygulaması. Telefonunuzdan aynı ağdaki bilgisayarları otomatik bulun, şarkı değiştirin, arama yapın, sırayı yönetin ve hikaye kartı paylaşın.
 
 ## Özellikler
 
-- **Çalma Kontrolleri** – Oynat, duraklat, ileri, geri, karıştır, tekrarla
-- **Ses Kontrolü** – Uzaktan ses seviyesi ayarlama
-- **Şarkı Arama** – Debounce destekli arama ve doğrudan çalma
-- **Sıra Yönetimi** – Çalma sırasını görüntüleme ve şarkı seçme
-- **Beğen/Beğenme** – Şarkıları like/dislike yapma
-- **Uyku Zamanlayıcısı** – Belirlenen süre sonunda müziği durdurma
-- **Story Paylaşımı** – Dinlediğiniz şarkıyı görsel olarak paylaşma
-- **Canlı Durum** – WebSocket ile anlık şarkı bilgisi ve ilerleme çubuğu
-- **Temalar** – Açık, Koyu ve Kozmik tema desteği
-- **Çoklu Dil** – Türkçe ve İngilizce dil desteği
-- **Ayarlar** – Uygulama içinden bağlantı yapılandırması (IP, port, auth)
-- **Otomatik Yeniden Bağlanma** – Bağlantı koptuğunda otomatik tekrar deneme
+- **Otomatik Ağ & Port Keşfi (LAN Discovery)** – Aynı Wi-Fi ağındaki Pear Desktop sunucularını (`26538`, `8877` ve özel portlar) `/doc` OpenAPI parmak iziyle otomatik bulur; kayıtlı IP değiştiğinde otomatik tarayıp bağlanır
+- **Çalma Kontrolleri** – Oynat, duraklat, ileri, geri, `-10s`/`+10s`, karıştır (shuffle), tekrar modu (`NONE` / `ALL` / `ONE`)
+- **Etkileşimli Dalga Formu Çubuğu** – Sürükleme önizlemeli waveform ilerleme çubuğu ve hassas zaman atlama (`seek-to`)
+- **Canlı WebSocket Senkronizasyonu** – `/api/v1/ws?token=...` üzerinden anlık şarkı, süre, ses, tekrar ve karıştırma durumu
+- **Şarkı Arama** – Debounce destekli arama, oynatılabilir parça filtreleme, doğrudan çalma ve sıraya ekleme
+- **Sıra Yönetimi** – Çalma sırasını görüntüleme, sıradan parça seçme ve kaldırma (`DELETE /api/v1/queue/{index}`)
+- **Ses Kontrolü & Beğen/Beğenme** – Sunucudan gerçek ses/mute/beğeni durumu okuma ve doğrulamalı ses ayarı
+- **Uyku Zamanlayıcısı** – Belirlenen süre sonunda müziği otomatik durdurma
+- **Hikaye Kartı Paylaşımı** – Dinlenen şarkıyı 9:16 görsel kart olarak paylaşma
+- **Studio Temalar & Çoklu Dil** – Yüksek kontrastlı Koyu, Açık ve Kozmik temalar + tam Türkçe / İngilizce desteği
 
 ## Mimari
 
-Proje **Clean Architecture** deseniyle yapılandırılmıştır:
+Proje **Clean Architecture** yaklaşımıyla yapılandırılmıştır:
 
 ```
 lib/
 ├── main.dart
 ├── data/
-│   ├── models/              # JSON serileştirme modelleri
+│   ├── models/                      # JSON serileştirme modelleri
 │   │   ├── track_model.dart
 │   │   └── media_status_model.dart
 │   └── services/
-│       ├── music_api_service.dart   # HTTP/WebSocket API istemcisi
-│       └── settings_service.dart    # SharedPreferences yönetimi
+│       ├── music_api_service.dart       # HTTP/WebSocket API istemcisi
+│       ├── network_discovery_service.dart # LAN alt ağ & port tarayıcısı
+│       └── settings_service.dart        # SharedPreferences yönetimi
 ├── domain/
-│   └── entities/            # Saf domain nesneleri
+│   └── entities/                    # Saf domain nesneleri
 │       ├── track.dart
 │       ├── media_status.dart
 │       ├── connection_config.dart
+│       ├── discovered_server.dart
 │       └── app_theme.dart
 ├── presentation/
 │   ├── screens/
-│   │   ├── home_screen.dart          # Ana çalma ekranı
-│   │   ├── search_screen.dart        # Şarkı arama
-│   │   ├── queue_screen.dart         # Çalma sırası
-│   │   ├── settings_screen.dart      # Ayarlar
-│   │   └── story_preview_screen.dart # Paylaşım story önizleme
+│   │   ├── home_screen.dart             # Ana çalma ekranı
+│   │   ├── search_screen.dart           # Şarkı arama
+│   │   ├── queue_screen.dart            # Çalma sırası
+│   │   ├── settings_screen.dart         # Bağlantı, ağ tarama ve ayarlar
+│   │   └── story_preview_screen.dart    # Hikaye kartı önizleme
 │   ├── widgets/
 │   │   ├── animated_gradient_background.dart
-│   │   ├── audio_visualizer.dart
-│   │   ├── floating_particles.dart
-│   │   └── waveform_progress_bar.dart
+│   │   ├── network_scanner_sheet.dart   # Ağdaki sunucular alt sayfası
+│   │   └── waveform_progress_bar.dart   # Sürükleme önizlemeli scrubber
 │   └── utils/
 │       ├── theme_config.dart
 │       ├── share_helper.dart
 │       └── validators.dart
 └── providers/
-    └── music_providers.dart  # Riverpod state yönetimi
+    └── music_providers.dart         # Riverpod state yönetimi
 ```
 
 ## Kurulum
@@ -66,75 +67,41 @@ lib/
 ### Gereksinimler
 
 - **Flutter** SDK 3.6.0+
-- **Android** 8.0+ cihaz
-- **[Pear Desktop](https://github.com/pear-devs/pear-desktop)** Windows'ta kurulu ve çalışır durumda
+- **Android** 8.0+ veya **iOS** cihaz
+- **[Pear Desktop](https://github.com/pear-devs/pear-desktop)** bilgisayarınızda kurulu ve **API Server** eklentisi etkin
 - Her iki cihaz **aynı Wi-Fi ağında**
 
-### 1. Pear Desktop Kurulumu
+### 1. Pear Desktop API Server Ayarı
 
-1. [Pear Desktop](https://github.com/pear-devs/pear-desktop) uygulamasını indirip kurun
-2. Uygulamayı başlatın (varsayılan API portu: `8877`)
-3. API'nin çalıştığını doğrulayın:
+1. [Pear Desktop](https://github.com/pear-devs/pear-desktop) uygulamasını başlatın ve **API Server** eklentisini açın
+2. Varsayılan API portu **`26538`**'dir (API şeması: `http://127.0.0.1:26538/swagger`)
+3. Aynı ağdaki telefonun erişebilmesi için host ayarının yerel ağa (`0.0.0.0`) açık olduğundan emin olun
 
-```bash
-curl http://localhost:8877/startPage -H "Authorization: Bearer {authId}"
-```
-
-### 2. Windows IP Adresini Bulun
-
-```bash
-ipconfig
-# "IPv4 Address" satırını bulun (örn: 192.168.1.48)
-```
-
-### 3. Flutter Uygulamasını Çalıştırın
+### 2. Flutter Uygulamasını Çalıştırın
 
 ```bash
 flutter pub get
 flutter run
 ```
 
-Uygulama içindeki **Ayarlar** ekranından IP adresi, port ve auth ID'yi yapılandırabilirsiniz.
+Uygulama ilk açıldığında aynı Wi-Fi ağındaki Pear Desktop sunucusunu otomatik arayıp bağlanır; isterseniz üstteki bağlantı çubuğundan veya **Ayarlar → Ağdaki Sunucular** bölümünden sunucu seçebilir ya da IP/port/Auth ID bilgilerini elle test edip kaydedebilirsiniz.
 
-## Teknoloji
-
-- **Flutter** 3.6.0+ / Dart
-- **Riverpod** – State management
-- **WebSocket** – Gerçek zamanlı durum güncellemeleri
-- **HTTP** – REST API iletişimi
-- **SharedPreferences** – Yerel ayar saklama
-- **Google Fonts** – Tipografi (Space Grotesk)
-- **share_plus** – Story paylaşımı
-
-## API
-
-Uygulama, Pear Desktop'un REST API'si ile iletişim kurar:
+## Kullanılan Pear Desktop API Uçları
 
 | Endpoint | Yöntem | Açıklama |
 |---|---|---|
-| `/auth/{authId}` | POST | Token alma |
-| `/api/v1/status` | GET | Çalma durumu |
-| `/api/v1/control` | POST | Oynat/duraklat/ileri/geri/durdur |
-| `/api/v1/volume` | POST | Ses seviyesi ayarlama |
-| `/api/v1/search` | GET | Şarkı arama |
-| `/api/v1/queue` | GET | Çalma sırası |
-| `/api/v1/ws` | WS | Gerçek zamanlı durum |
-
-Tüm istekler `Authorization: Bearer {token}` header'ı ile gönderilir.
-
-## Sorun Giderme
-
-### Bağlantı kurulamıyor
-
-- PC ve telefon aynı ağda mı kontrol edin
-- Windows Firewall'da port `8877`'nin açık olduğundan emin olun
-- `ipconfig` ile IP adresini doğrulayın
-- Pear Desktop'un çalışır durumda olduğunu kontrol edin
-
-### API yanıt vermiyor
-
-- Pear Desktop uygulamasını yeniden başlatın
-- Port `8877`'nin başka bir uygulama tarafından kullanılmadığından emin olun
+| `/doc` | GET | OpenAPI 3.1.0 şeması (LAN keşif parmak izi) |
+| `/auth/{id}` | POST | JWT erişim token'ı alma |
+| `/api/v1/song` | GET | Anlık şarkı ve çalma durumu |
+| `/api/v1/play`, `/pause`, `/next`, `/previous` | POST | Temel çalma kontrolleri |
+| `/api/v1/seek-to`, `/go-forward`, `/go-back` | POST | Süre atlama |
+| `/api/v1/volume`, `/toggle-mute` | GET / POST | Ses seviyesi ve sessize alma |
+| `/api/v1/like-state`, `/like`, `/dislike` | GET / POST | Beğeni durumu |
+| `/api/v1/shuffle` | GET / POST | Karıştırma durumu |
+| `/api/v1/repeat-mode`, `/switch-repeat` | GET / POST | Tekrar modu (`NONE` / `ALL` / `ONE`) |
+| `/api/v1/search` | POST | Şarkı arama |
+| `/api/v1/queue`, `/api/v1/queue/{index}` | GET / POST / PATCH / DELETE | Sıra listeleme, ekleme, geçiş ve silme |
+| `/api/v1/ws?token={jwt}` | WS | Gerçek zamanlı `PLAYER_INFO` ve durum akışı |
 
 ## Lisans
 
