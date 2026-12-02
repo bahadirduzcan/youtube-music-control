@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/models/media_status_model.dart';
 import '../../data/services/music_api_service.dart';
+import '../../data/services/widget_sync_service.dart';
 import '../../domain/entities/media_status.dart';
 import '../../providers/music_providers.dart';
 import '../utils/share_helper.dart';
@@ -80,12 +81,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
+  void _pushWidgetSync(MediaStatus? status, {required bool isConnected}) {
+    final config = ref.read(musicConfigProvider);
+    WidgetSyncService.instance.syncStatus(
+      status: status,
+      isConnected: isConnected,
+      host: config.host,
+      port: config.port,
+      authId: config.authId,
+    );
+  }
+
   void _startConnectionTimer() {
     _connectionTimer?.cancel();
     _timedOut = false;
     _connectionTimer = Timer(const Duration(seconds: 4), () {
       if (!mounted || _lastValidStatus != null) return;
       setState(() => _timedOut = true);
+      _pushWidgetSync(null, isConnected: false);
       ref.read(discoveryProvider.notifier).triggerAutoDiscoveryIfNeeded();
     });
   }
@@ -207,6 +220,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               _isDisliked = false;
             }
           });
+          _pushWidgetSync(resolved, isConnected: true);
         }
 
         if (ref.read(discoveryProvider).autoAttempted) {
@@ -221,6 +235,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         if (!mounted) return;
         setState(() => _errorCount++);
         if (_lastValidStatus == null && _errorCount >= 2) {
+          _pushWidgetSync(null, isConnected: false);
           ref.read(discoveryProvider.notifier).triggerAutoDiscoveryIfNeeded();
         }
       },
@@ -710,6 +725,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             _isDisliked = false;
           });
           _startConnectionTimer();
+          _pushWidgetSync(null, isConnected: false);
           Future.wait([
             _syncVolume(),
             _syncShuffle(),

@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:controlapp/data/models/media_status_model.dart';
 import 'package:controlapp/data/parsers/ytm_parsers.dart';
 import 'package:controlapp/data/services/music_api_service.dart';
+import 'package:controlapp/data/services/widget_sync_service.dart';
 import 'package:controlapp/domain/entities/media_status.dart';
 import 'package:controlapp/domain/entities/track.dart';
 import 'package:controlapp/presentation/utils/share_helper.dart';
 import 'package:controlapp/presentation/utils/validators.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -888,6 +890,92 @@ void main() {
       expect(items.first.title, 'Around the World');
       expect(items.first.artist, 'Daft Punk');
       expect(items.first.duration, '4:02');
+    });
+
+    test('WidgetSyncService sends deduplicated updates to Android MethodChannel',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final calls = <MethodCall>[];
+      const testChannel = MethodChannel('test.ytmusic/widget');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(testChannel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(testChannel, null);
+      });
+
+      final sync = WidgetSyncService(
+        channel: testChannel,
+        isSupportedPlatform: () => true,
+      );
+
+      const track = Track(
+        title: 'Starboy',
+        artist: 'The Weeknd',
+        album: 'Starboy',
+        albumArtUrl: 'https://img.example/starboy.jpg',
+        durationMs: 230000,
+      );
+
+      final firstSent = await sync.syncStatus(
+        status: const MediaStatus(
+          track: track,
+          state: PlaybackState.playing,
+          positionMs: 10000,
+        ),
+        isConnected: true,
+        host: '192.168.1.97',
+        port: 26538,
+        authId: 'bahadir',
+      );
+      expect(firstSent, isTrue);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'updateWidget');
+      expect((calls.first.arguments as Map)['title'], 'Starboy');
+      expect((calls.first.arguments as Map)['isPlaying'], isTrue);
+
+      // Position-only change must be deduplicated (zero MethodChannel traffic)
+      final dupSent = await sync.syncStatus(
+        status: const MediaStatus(
+          track: track,
+          state: PlaybackState.playing,
+          positionMs: 11000,
+        ),
+        isConnected: true,
+        host: '192.168.1.97',
+        port: 26538,
+        authId: 'bahadir',
+      );
+      expect(dupSent, isFalse);
+      expect(calls, hasLength(1));
+
+      // State toggle triggers an immediate update
+      final pausedSent = await sync.syncStatus(
+        status: const MediaStatus(
+          track: track,
+          state: PlaybackState.paused,
+          positionMs: 11000,
+        ),
+        isConnected: true,
+        host: '192.168.1.97',
+        port: 26538,
+        authId: 'bahadir',
+      );
+      expect(pausedSent, isTrue);
+      expect(calls, hasLength(2));
+      expect((calls.last.arguments as Map)['isPlaying'], isFalse);
+
+      expect(await sync.requestRefresh(), isTrue);
+      expect(await sync.requestPinWidget(), isTrue);
+      expect(calls.map((c) => c.method).toList(), [
+        'updateWidget',
+        'updateWidget',
+        'refreshWidget',
+        'requestPinWidget',
+      ]);
     });
   });
 }

@@ -1,10 +1,14 @@
+import 'dart:io';
+
 import 'package:controlapp/l10n/app_localizations.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/services/music_api_service.dart';
 import '../../data/services/settings_service.dart';
+import '../../data/services/widget_sync_service.dart';
 import '../../domain/entities/app_theme.dart';
 import '../../domain/entities/connection_config.dart';
 import '../../providers/music_providers.dart';
@@ -28,6 +32,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   bool _isSaving = false;
   bool _isTesting = false;
+  bool _isRefreshingWidget = false;
   bool _hasUserEdited = false;
   ({bool ok, String message})? _testResult;
 
@@ -528,6 +533,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _buildSleepTimerCard(theme, l10n),
                       const SizedBox(height: 16),
 
+                      // 6. Android Home Screen Widget
+                      if (!kIsWeb && Platform.isAndroid) ...[
+                        _buildHomeWidgetCard(theme, l10n),
+                        const SizedBox(height: 16),
+                      ],
+
                       // Info tip
                       Container(
                         padding: const EdgeInsets.all(14),
@@ -730,6 +741,108 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           );
         }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildHomeWidgetCard(ThemeConfig theme, AppLocalizations l10n) {
+    return _SectionCard(
+      theme: theme,
+      icon: Icons.widgets_rounded,
+      title: l10n.homeWidgetTitle,
+      subtitle: l10n.homeWidgetSubtitle,
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: FilledButton.icon(
+              onPressed: () async {
+                HapticFeedback.lightImpact();
+                final pinned =
+                    await WidgetSyncService.instance.requestPinWidget();
+                if (!mounted || pinned) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  theme.buildSnackBar(
+                    message: l10n.widgetPinUnsupported,
+                    icon: Icons.widgets_outlined,
+                    duration: const Duration(seconds: 4),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.add_to_home_screen_rounded, size: 18),
+              label: Text(
+                l10n.addHomeWidget,
+                style: theme.bodyStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: theme.onPrimaryColor,
+                ),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: theme.primaryColor,
+                foregroundColor: theme.onPrimaryColor,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 2,
+            child: OutlinedButton.icon(
+              onPressed: _isRefreshingWidget
+                  ? null
+                  : () async {
+                      HapticFeedback.selectionClick();
+                      setState(() => _isRefreshingWidget = true);
+                      final ok =
+                          await WidgetSyncService.instance.requestRefresh();
+                      if (!mounted) return;
+                      setState(() => _isRefreshingWidget = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        theme.buildSnackBar(
+                          message: ok
+                              ? l10n.widgetRefreshed
+                              : l10n.connectionFailed,
+                          icon: ok
+                              ? Icons.check_circle_rounded
+                              : Icons.error_outline_rounded,
+                          isSuccess: ok,
+                          isError: !ok,
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    },
+              icon: _isRefreshingWidget
+                  ? SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation(theme.primaryColor),
+                      ),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(
+                l10n.refreshWidget,
+                style: theme.bodyStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: theme.textPrimaryColor,
+                side: BorderSide(color: theme.cardBorderColor),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

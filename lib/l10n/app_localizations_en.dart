@@ -248,4 +248,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get removedFromQueue => 'Removed from queue';
+
+  @override
+  String get homeWidgetTitle => 'Home Screen Widget';
+
+  @override
+  String get homeWidgetSubtitle =>
+      'Control playback right from your Android home screen';
+
+  @override
+  String get addHomeWidget => 'Add to Home Screen';
+
+  @override
+  String get refreshWidget => 'Refresh';
+
+  @override
+  String get widgetPinUnsupported =>
+      'Long-press your home screen and add YT Music Control from Widgets';
+
+  @override
+  String get widgetRefreshed => 'Widget updated';
 }

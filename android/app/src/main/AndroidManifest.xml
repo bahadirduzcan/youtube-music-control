@@ -25,6 +25,30 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".MusicWidgetProvider"
+            android:exported="true"
+            android:label="YT Music Control">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/music_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".MusicControlReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.bahadirduzcan.ytmusic.ACTION_PREVIOUS" />
+                <action android:name="com.bahadirduzcan.ytmusic.ACTION_PLAY_PAUSE" />
+                <action android:name="com.bahadirduzcan.ytmusic.ACTION_NEXT" />
+                <action android:name="com.bahadirduzcan.ytmusic.ACTION_REFRESH" />
+            </intent-filter>
+        </receiver>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

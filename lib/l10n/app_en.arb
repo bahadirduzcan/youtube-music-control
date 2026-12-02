@@ -100,5 +100,11 @@
   "customPortHint": "Enter any custom port above to include it in the scan",
   "repeat": "Repeat",
   "volumeNotSupported": "Server did not apply volume change (Pear Desktop API limitation)",
-  "removedFromQueue": "Removed from queue"
+  "removedFromQueue": "Removed from queue",
+  "homeWidgetTitle": "Home Screen Widget",
+  "homeWidgetSubtitle": "Control playback right from your Android home screen",
+  "addHomeWidget": "Add to Home Screen",
+  "refreshWidget": "Refresh",
+  "widgetPinUnsupported": "Long-press your home screen and add YT Music Control from Widgets",
+  "widgetRefreshed": "Widget updated"
 }

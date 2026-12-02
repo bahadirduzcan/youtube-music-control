@@ -248,4 +248,24 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get removedFromQueue => 'Sıradan kaldırıldı';
+
+  @override
+  String get homeWidgetTitle => 'Ana Ekran Widget\'ı';
+
+  @override
+  String get homeWidgetSubtitle =>
+      'Uygulamayı açmadan müziği ana ekrandan kontrol et';
+
+  @override
+  String get addHomeWidget => 'Ana Ekrana Ekle';
+
+  @override
+  String get refreshWidget => 'Yenile';
+
+  @override
+  String get widgetPinUnsupported =>
+      'Ana ekranına uzun basıp Widget\'lar bölümünden YT Music Control\'ü ekleyebilirsin';
+
+  @override
+  String get widgetRefreshed => 'Widget güncellendi';
 }

@@ -100,5 +100,11 @@
   "customPortHint": "Farklı port taramak için üstteki Port alanına yazabilirsin",
   "repeat": "Tekrar",
   "volumeNotSupported": "Sunucu ses değişimini uygulamadı (Pear Desktop sürüm kısıtı olabilir)",
-  "removedFromQueue": "Sıradan kaldırıldı"
+  "removedFromQueue": "Sıradan kaldırıldı",
+  "homeWidgetTitle": "Ana Ekran Widget'ı",
+  "homeWidgetSubtitle": "Uygulamayı açmadan müziği ana ekrandan kontrol et",
+  "addHomeWidget": "Ana Ekrana Ekle",
+  "refreshWidget": "Yenile",
+  "widgetPinUnsupported": "Ana ekranına uzun basıp Widget'lar bölümünden YT Music Control'ü ekleyebilirsin",
+  "widgetRefreshed": "Widget güncellendi"
 }

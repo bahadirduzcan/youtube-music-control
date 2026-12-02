@@ -1,3 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="music_widget_description">YouTube Music ana ekran kontrolü</string>
+    <string name="widget_default_status">YouTube Music</string>
+    <string name="widget_default_title">YT Music Control</string>
+    <string name="widget_default_artist">Bağlanmak için dokun</string>
+    <string name="widget_album_art_desc">Albüm kapağı</string>
+    <string name="widget_prev_desc">Önceki şarkı</string>
+    <string name="widget_play_pause_desc">Oynat veya duraklat</string>
+    <string name="widget_next_desc">Sonraki şarkı</string>
+    <string name="widget_refresh_desc">Yenile</string>
 </resources>

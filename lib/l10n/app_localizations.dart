@@ -547,6 +547,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Removed from queue'**
   String get removedFromQueue;
+
+  /// No description provided for @homeWidgetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Home Screen Widget'**
+  String get homeWidgetTitle;
+
+  /// No description provided for @homeWidgetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Control playback right from your Android home screen'**
+  String get homeWidgetSubtitle;
+
+  /// No description provided for @addHomeWidget.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to Home Screen'**
+  String get addHomeWidget;
+
+  /// No description provided for @refreshWidget.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get refreshWidget;
+
+  /// No description provided for @widgetPinUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Long-press your home screen and add YT Music Control from Widgets'**
+  String get widgetPinUnsupported;
+
+  /// No description provided for @widgetRefreshed.
+  ///
+  /// In en, this message translates to:
+  /// **'Widget updated'**
+  String get widgetRefreshed;
 }
 
 class _AppLocalizationsDelegate
