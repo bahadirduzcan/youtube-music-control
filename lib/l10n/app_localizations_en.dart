@@ -233,9 +233,19 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get networkScannerSubtitle =>
-      'Scans your Wi-Fi for Pear Desktop ports (8877, 26538, etc.)';
+      'Scans your Wi-Fi for Pear Desktop ports (26538, 8877, etc.)';
 
   @override
   String get customPortHint =>
       'Enter any custom port above to include it in the scan';
+
+  @override
+  String get repeat => 'Repeat';
+
+  @override
+  String get volumeNotSupported =>
+      'Server did not apply volume change (Pear Desktop API limitation)';
+
+  @override
+  String get removedFromQueue => 'Removed from queue';
 }

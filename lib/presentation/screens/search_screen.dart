@@ -87,25 +87,33 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   List<Map<String, dynamic>> _parseSearchResults(
       Map<String, dynamic> response) {
     final parsed = <Map<String, dynamic>>[];
+    final seenVideoIds = <String>{};
+
+    void addIfPlayable(Map<String, dynamic>? entry) {
+      if (entry == null) return;
+      final vid = entry['videoId']?.toString().trim();
+      final title = entry['title']?.toString().trim();
+      if (vid == null || vid.isEmpty || title == null || title.isEmpty) return;
+      if (seenVideoIds.add(vid)) {
+        parsed.add(entry);
+      }
+    }
+
     try {
       final unwrapped = _unwrapRendererItems(response);
       if (unwrapped.isNotEmpty) {
         for (final item in unwrapped) {
           if (item['_isTopResult'] == true) {
-            if (item['videoId'] != null &&
-                (item['title'] as String?)?.isNotEmpty == true) {
-              parsed.add({
-                'title': item['title'] ?? '',
-                'artist': item['artist'] ?? '',
-                'thumbnail': item['thumbnail'],
-                'videoId': item['videoId'],
-                'duration': item['duration'],
-              });
-            }
+            addIfPlayable({
+              'title': item['title'] ?? '',
+              'artist': item['artist'] ?? '',
+              'thumbnail': item['thumbnail'],
+              'videoId': item['videoId'],
+              'duration': item['duration'],
+            });
             continue;
           }
-          final result = _extractItem(item);
-          if (result != null) parsed.add(result);
+          addIfPlayable(_extractItem(item));
         }
         if (parsed.isNotEmpty) return parsed;
       }
@@ -136,8 +144,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       if (bestList != null) {
         for (final item in bestList) {
           if (item is! Map<String, dynamic>) continue;
-          final result = _extractItem(item);
-          if (result != null) parsed.add(result);
+          addIfPlayable(_extractItem(item));
         }
       }
     } catch (e) {
@@ -467,12 +474,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         }
       }
 
-      if ((title == null || title.trim().isEmpty) && videoId == null) {
+      if (title == null || title.trim().isEmpty || videoId == null || videoId.isEmpty) {
         return null;
       }
 
       return {
-        'title': title ?? '',
+        'title': title,
         'artist': artist ?? '',
         'thumbnail': thumbnail,
         'videoId': videoId,

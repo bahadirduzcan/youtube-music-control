@@ -521,7 +521,7 @@ abstract class AppLocalizations {
   /// No description provided for @networkScannerSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Scans your Wi-Fi for Pear Desktop ports (8877, 26538, etc.)'**
+  /// **'Scans your Wi-Fi for Pear Desktop ports (26538, 8877, etc.)'**
   String get networkScannerSubtitle;
 
   /// No description provided for @customPortHint.
@@ -529,6 +529,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter any custom port above to include it in the scan'**
   String get customPortHint;
+
+  /// No description provided for @repeat.
+  ///
+  /// In en, this message translates to:
+  /// **'Repeat'**
+  String get repeat;
+
+  /// No description provided for @volumeNotSupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Server did not apply volume change (Pear Desktop API limitation)'**
+  String get volumeNotSupported;
+
+  /// No description provided for @removedFromQueue.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed from queue'**
+  String get removedFromQueue;
 }
 
 class _AppLocalizationsDelegate

@@ -91,11 +91,12 @@ void main() {
 
     expect(find.text('Bohemian Rhapsody'), findsOneWidget);
     expect(find.text('Queen'), findsOneWidget);
-    expect(find.text('192.168.1.48:8877'), findsOneWidget);
+    expect(find.text('192.168.1.48:26538'), findsOneWidget);
     expect(find.text('1:05'), findsOneWidget);
     expect(find.text('5:54'), findsOneWidget);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.byIcon(Icons.shuffle_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.repeat_rounded), findsOneWidget);
   });
 
   testWidgets('HomeScreen displays idle state when connected with empty track',
@@ -127,7 +128,7 @@ void main() {
       (WidgetTester tester) async {
     const discovered = DiscoveredServer(
       host: '192.168.1.99',
-      port: 26538,
+      port: 8877,
       latencyMs: 11,
       currentTrackTitle: 'Daft Punk - Harder Better',
     );
@@ -154,16 +155,16 @@ void main() {
     expect(find.text('Ayarlar'), findsOneWidget);
     expect(find.text('Ağdaki Sunucular'), findsOneWidget);
     expect(find.text('Ağda Sunucu Bul'), findsOneWidget);
-    expect(find.text('192.168.1.99:26538'), findsOneWidget);
+    expect(find.text('192.168.1.99:8877'), findsOneWidget);
     expect(find.text('Bağlan'), findsOneWidget);
     expect(find.text('Kaydet ve Bağlan'), findsOneWidget);
     expect(find.text('Bağlantıyı Test Et'), findsOneWidget);
 
     // Tapping discovered server fills host & port and updates config
-    await tester.tap(find.text('192.168.1.99:26538'));
+    await tester.tap(find.text('192.168.1.99:8877'));
     await tester.pumpAndSettle();
 
     expect(find.text('192.168.1.99'), findsOneWidget);
-    expect(find.text('26538'), findsOneWidget);
+    expect(find.text('8877'), findsOneWidget);
   });
 }

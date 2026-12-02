@@ -16,6 +16,27 @@ class MusicServiceException implements Exception {
   String toString() => 'MusicServiceException: $message';
 }
 
+/// Real-time player auxiliary metadata pushed over Pear Desktop WebSocket.
+class PlayerMetaUpdate {
+  final double? volume;
+  final bool? isMuted;
+  final String? repeatMode;
+  final bool? shuffle;
+
+  const PlayerMetaUpdate({
+    this.volume,
+    this.isMuted,
+    this.repeatMode,
+    this.shuffle,
+  });
+
+  bool get isEmpty =>
+      volume == null &&
+      isMuted == null &&
+      repeatMode == null &&
+      shuffle == null;
+}
+
 class MusicApiService {
   final String host;
   final int port;
@@ -29,6 +50,8 @@ class MusicApiService {
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSubscription;
   StreamController<MediaStatusModel>? _statusController;
+  final StreamController<PlayerMetaUpdate> _metaController =
+      StreamController<PlayerMetaUpdate>.broadcast();
   String? _accessToken;
   bool _noAuthMode = false;
   Future<void>? _tokenRequestFuture;
@@ -224,6 +247,9 @@ class MusicApiService {
     } catch (_) {}
   }
 
+  /// Stream of live volume / mute / repeat / shuffle events pushed via WebSocket.
+  Stream<PlayerMetaUpdate> get metaStream => _metaController.stream;
+
   /// Stream status updates over WebSocket
   Stream<MediaStatusModel> statusStream() {
     _statusController ??= StreamController<MediaStatusModel>.broadcast();
@@ -254,8 +280,16 @@ class MusicApiService {
       // Cancel old subscription before replacing channel
       _wsSubscription?.cancel();
       _wsChannel?.sink.close();
+
+      // Pear Desktop /api/v1/ws requires ?token=<JWT> query parameter when
+      // authStrategy is enabled (header-only closes with 1008 Unauthorized).
+      final wsUri = Uri.parse(_wsUrl).replace(
+        queryParameters: _accessToken != null && _accessToken!.isNotEmpty
+            ? {'token': _accessToken!}
+            : null,
+      );
       _wsChannel = IOWebSocketChannel.connect(
-        Uri.parse(_wsUrl),
+        wsUri,
         headers: _authHeaders(),
         connectTimeout: const Duration(seconds: 10),
       );
@@ -359,8 +393,58 @@ class MusicApiService {
       _optimisticState != null &&
       DateTime.now().isBefore(_optimisticGuardUntil!);
 
+  void _emitMetaFromJson(Map<String, dynamic> json) {
+    if (_disposed) return;
+    final volRaw = json['volume'];
+    final double? volume =
+        volRaw is num ? volRaw.toDouble().clamp(0.0, 100.0) : null;
+    if (volume != null) {
+      _lastVolume = volume;
+    }
+
+    final mutedRaw = json['muted'] ?? json['isMuted'];
+    final bool? isMuted = mutedRaw is bool ? mutedRaw : null;
+
+    final repeatRaw = json['repeat'] ?? json['mode'];
+    final String? repeatMode = repeatRaw is String ? repeatRaw : null;
+
+    final shuffleRaw = json['shuffle'];
+    final bool? shuffle = shuffleRaw is bool ? shuffleRaw : null;
+
+    final update = PlayerMetaUpdate(
+      volume: volume,
+      isMuted: isMuted,
+      repeatMode: repeatMode,
+      shuffle: shuffle,
+    );
+    if (!update.isEmpty) {
+      _metaController.add(update);
+    }
+  }
+
   void _handleIncoming(Map<String, dynamic> json) {
-    final String? eventType = json['type'];
+    final String? eventType = json['type'] as String?;
+
+    // Sync auxiliary live fields from PLAYER_INFO, VOLUME_CHANGED, REPEAT_CHANGED, SHUFFLE_CHANGED.
+    _emitMetaFromJson(json);
+    if (eventType == 'VOLUME_CHANGED' ||
+        eventType == 'REPEAT_CHANGED' ||
+        eventType == 'SHUFFLE_CHANGED') {
+      return;
+    }
+
+    // POSITION_CHANGED updates only elapsed time on the current track.
+    if (eventType == 'POSITION_CHANGED') {
+      final current = _lastStatus;
+      if (current == null) return;
+      final incoming = MediaStatusModel.fromJson(json);
+      _emitStatus(MediaStatusModel(
+        track: current.track,
+        state: current.state,
+        positionMs: incoming.positionMs,
+      ));
+      return;
+    }
 
     // PLAYER_STATE_CHANGED only has isPlaying + position (no track info)
     // VIDEO_CHANGED has full track info but often no state field
@@ -368,14 +452,20 @@ class MusicApiService {
     final isVideoChanged = eventType == 'VIDEO_CHANGED';
 
     final incoming = MediaStatusModel.fromJson(json);
+    final nestedSong = json['song'] is Map<String, dynamic>
+        ? json['song'] as Map<String, dynamic>
+        : null;
 
-    // Check if the raw JSON contains an explicit state field
+    // Check if the raw JSON (or nested song object) contains an explicit state field
     final hasExplicitState = json.containsKey('isPlaying') ||
         json.containsKey('IsPlaying') ||
         json.containsKey('isPaused') ||
         json.containsKey('IsPaused') ||
         json.containsKey('state') ||
-        json.containsKey('State');
+        json.containsKey('State') ||
+        (nestedSong != null &&
+            (nestedSong.containsKey('isPaused') ||
+                nestedSong.containsKey('isPlaying')));
 
     // Check if YTM is closed (no track info)
     final hasValidTrack = incoming.track.title.isNotEmpty ||
@@ -682,8 +772,9 @@ class MusicApiService {
   }
 
   Future<void> _setVolume(double volume) async {
-    await _post('/api/v1/volume', body: {'volume': volume});
-    _lastVolume = volume;
+    final rounded = volume.round().clamp(0, 100);
+    await _post('/api/v1/volume', body: {'volume': rounded});
+    _lastVolume = rounded.toDouble();
   }
 
   Future<void> _changeVolumeBy(double delta) async {
@@ -694,6 +785,53 @@ class MusicApiService {
 
   Future<void> setVolume(double volume) async {
     await _setVolume(volume.clamp(0, 100).toDouble());
+  }
+
+  /// Sets volume and verifies via GET /api/v1/volume whether the server
+  /// actually applied the change (some Pear Desktop builds accept POST 204
+  /// as a no-op depending on the active YouTube Music player state).
+  Future<({bool applied, double actualVolume, bool isMuted})>
+      setVolumeVerified(double targetVolume) async {
+    final target = targetVolume.round().clamp(0, 100).toDouble();
+    final before = await getVolume();
+    await _setVolume(target);
+    await Future.delayed(const Duration(milliseconds: 300));
+    final after = await getVolume();
+    if (after == null) {
+      return (applied: true, actualVolume: target, isMuted: false);
+    }
+    final changedOrMatched =
+        (after.volume - target).abs() <= 2 ||
+            (before != null && (after.volume - before.volume).abs() >= 1);
+    return (
+      applied: changedOrMatched,
+      actualVolume: after.volume,
+      isMuted: after.isMuted,
+    );
+  }
+
+  /// Toggles mute and verifies via GET /api/v1/volume whether the server
+  /// actually applied the change.
+  Future<({bool applied, double actualVolume, bool isMuted})>
+      toggleMuteVerified() async {
+    final before = await getVolume();
+    await _post('/api/v1/toggle-mute');
+    await Future.delayed(const Duration(milliseconds: 300));
+    final after = await getVolume();
+    if (after == null) {
+      final fallbackMuted = !(before?.isMuted ?? false);
+      return (
+        applied: true,
+        actualVolume: before?.volume ?? _lastVolume ?? 25,
+        isMuted: fallbackMuted,
+      );
+    }
+    final applied = before == null || after.isMuted != before.isMuted;
+    return (
+      applied: applied,
+      actualVolume: after.volume,
+      isMuted: after.isMuted,
+    );
   }
 
   /// Get current volume state from the server (0-100) and mute state.
@@ -936,6 +1074,47 @@ class MusicApiService {
     }
   }
 
+  /// Get repeat mode ('NONE', 'ALL', 'ONE', or null)
+  Future<String?> getRepeatMode() async {
+    try {
+      final response = await _authorizedRequest(
+        (headers) => _httpClient.get(
+          Uri.parse('$_baseUrl/api/v1/repeat-mode'),
+          headers: headers,
+        ),
+      ).timeout(const Duration(seconds: 5));
+
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        return json['mode'] as String?;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Cycle repeat mode (NONE -> ALL -> ONE -> NONE)
+  Future<void> switchRepeat({int iteration = 1}) async {
+    await _post('/api/v1/switch-repeat', body: {'iteration': iteration});
+  }
+
+  /// Remove a song from the queue at [index]
+  Future<void> removeFromQueue(int index) async {
+    final response = await _authorizedRequest(
+      (headers) => _httpClient.delete(
+        Uri.parse('$_baseUrl/api/v1/queue/$index'),
+        headers: headers,
+      ),
+    ).timeout(const Duration(seconds: 5));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MusicServiceException(
+        'Failed to remove queue item: ${response.statusCode}',
+      );
+    }
+  }
+
   /// Cleanup WebSocket connection and HTTP client
   void dispose() {
     _disposed = true;
@@ -945,6 +1124,7 @@ class MusicApiService {
     _wsSubscription?.cancel();
     _wsChannel?.sink.close();
     _statusController?.close();
+    _metaController.close();
     if (_ownsHttpClient) {
       _httpClient.close();
     }

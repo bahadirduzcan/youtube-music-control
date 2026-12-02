@@ -11,7 +11,7 @@ void main() {
         preferredPort: 9999,
         extraPorts: const [8877, 12345, 0, 70000],
       );
-      expect(ports, [9999, 8877, 26538, 12345, 26539, 9863]);
+      expect(ports, [9999, 26538, 8877, 12345, 26539, 9863]);
     });
 
     test('isPrivateIpv4 and subnetPrefixOf validate RFC1918 ranges', () {
@@ -101,7 +101,7 @@ void main() {
       expect(found.hasTrackInfo, isFalse);
     });
 
-    test('discovers auth-protected Pear Desktop via swagger without spamming /auth',
+    test('discovers auth-protected Pear Desktop via /doc without spamming /auth',
         () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(server.close);
@@ -110,10 +110,10 @@ void main() {
       server.listen((req) {
         if (req.uri.path == '/api/v1/song') {
           req.response.statusCode = HttpStatus.unauthorized;
-        } else if (req.uri.path == '/swagger/json') {
+        } else if (req.uri.path == '/doc') {
           req.response
             ..statusCode = HttpStatus.ok
-            ..write('{"info":{"title":"Pear Desktop YouTube Music API"}}');
+            ..write('{"openapi":"3.1.0","info":{"title":"YouTube Music API Server"}}');
         } else if (req.uri.path.startsWith('/auth/')) {
           authEndpointHit = true;
           req.response.statusCode = HttpStatus.ok;

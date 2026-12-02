@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/models/media_status_model.dart';
+import '../../data/services/music_api_service.dart';
 import '../../domain/entities/media_status.dart';
 import '../../providers/music_providers.dart';
 import '../utils/share_helper.dart';
@@ -46,6 +47,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncVolume();
       _syncShuffle();
+      _syncRepeatMode();
     });
   }
 
@@ -62,6 +64,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ref.read(musicApiServiceProvider).refreshStatus();
       _syncVolume();
       _syncShuffle();
+      _syncRepeatMode();
     }
   }
 
@@ -86,6 +89,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final shuffle = await ref.read(musicApiServiceProvider).getShuffleState();
     if (!mounted || shuffle == null) return;
     ref.read(shuffleProvider.notifier).state = shuffle;
+  }
+
+  Future<void> _syncRepeatMode() async {
+    final mode = await ref.read(musicApiServiceProvider).getRepeatMode();
+    if (!mounted || mode == null) return;
+    ref.read(repeatModeProvider.notifier).state = mode;
   }
 
   Future<void> _syncLikeState(String trackId) async {
@@ -220,206 +229,255 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void _showVolumeSheet(BuildContext context, ThemeConfig theme) {
     _syncVolume();
     final l10n = AppLocalizations.of(context)!;
+    bool volumeNotApplied = false;
+
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (_) => Consumer(
-        builder: (ctx, ref, _) {
-          final volumeValue = ref.watch(volumeProvider);
-          final isMuted = ref.watch(isMutedProvider);
+      builder: (_) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => Consumer(
+          builder: (ctx, ref, _) {
+            final volumeValue = ref.watch(volumeProvider);
+            final isMuted = ref.watch(isMutedProvider);
 
-          Future<void> applyVolume(double nextVol) async {
-            final clamped = nextVol.clamp(0.0, 100.0);
-            ref.read(volumeProvider.notifier).state = clamped;
-            if (clamped > 0 && isMuted) {
-              ref.read(isMutedProvider.notifier).state = false;
+            Future<void> applyVolume(double nextVol) async {
+              final clamped = nextVol.round().clamp(0, 100).toDouble();
+              ref.read(volumeProvider.notifier).state = clamped;
+              if (clamped > 0 && isMuted) {
+                ref.read(isMutedProvider.notifier).state = false;
+              }
+              try {
+                final res = await ref
+                    .read(musicApiServiceProvider)
+                    .setVolumeVerified(clamped);
+                if (!sheetCtx.mounted) return;
+                ref.read(volumeProvider.notifier).state = res.actualVolume;
+                ref.read(isMutedProvider.notifier).state = res.isMuted;
+                setSheetState(() => volumeNotApplied = !res.applied);
+              } catch (_) {}
             }
-            await _runAction(
-              () => ref.read(musicApiServiceProvider).setVolume(clamped),
-            );
-          }
 
-          return SafeArea(
-            top: false,
-            child: Container(
-              decoration: BoxDecoration(
-                color: theme.overlayBackgroundColor,
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(28)),
-                border: Border(top: BorderSide(color: theme.cardBorderColor)),
-              ),
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: theme.textSecondaryColor.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(2),
+            return SafeArea(
+              top: false,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: theme.overlayBackgroundColor,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(28)),
+                  border: Border(top: BorderSide(color: theme.cardBorderColor)),
+                ),
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: theme.textSecondaryColor.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        l10n.volume,
-                        style: theme.displayStyle(fontSize: 18),
-                      ),
-                      Text(
-                        isMuted ? l10n.mute : '${volumeValue.round()}%',
-                        style: theme.tabularStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: isMuted
-                              ? theme.textSecondaryColor
-                              : theme.primaryColor,
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          l10n.volume,
+                          style: theme.displayStyle(fontSize: 18),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      Icon(
-                        isMuted || volumeValue == 0
-                            ? Icons.volume_off_rounded
-                            : Icons.volume_down_rounded,
-                        color: theme.textSecondaryColor,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 5,
-                            thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 8,
-                            ),
-                            overlayShape: const RoundSliderOverlayShape(
-                              overlayRadius: 16,
-                            ),
-                            activeTrackColor: isMuted
+                        Text(
+                          isMuted ? l10n.mute : '${volumeValue.round()}%',
+                          style: theme.tabularStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: isMuted
                                 ? theme.textSecondaryColor
                                 : theme.primaryColor,
-                            inactiveTrackColor:
-                                theme.textSecondaryColor.withValues(alpha: 0.2),
-                            thumbColor: theme.textPrimaryColor,
                           ),
-                          child: Slider(
-                            value: volumeValue.clamp(0.0, 100.0),
-                            min: 0,
-                            max: 100,
-                            onChanged: (value) {
-                              ref.read(volumeProvider.notifier).state = value;
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        Icon(
+                          isMuted || volumeValue == 0
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_down_rounded,
+                          color: theme.textSecondaryColor,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderThemeData(
+                              trackHeight: 5,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 8,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 16,
+                              ),
+                              activeTrackColor: isMuted
+                                  ? theme.textSecondaryColor
+                                  : theme.primaryColor,
+                              inactiveTrackColor: theme.textSecondaryColor
+                                  .withValues(alpha: 0.2),
+                              thumbColor: theme.textPrimaryColor,
+                            ),
+                            child: Slider(
+                              value: volumeValue.clamp(0.0, 100.0),
+                              min: 0,
+                              max: 100,
+                              onChanged: (value) {
+                                ref.read(volumeProvider.notifier).state = value;
+                              },
+                              onChangeEnd: applyVolume,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          Icons.volume_up_rounded,
+                          color: theme.textSecondaryColor,
+                          size: 22,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              applyVolume(volumeValue - 5);
                             },
-                            onChangeEnd: applyVolume,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: theme.textPrimaryColor,
+                              side: BorderSide(color: theme.cardBorderColor),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: Text(
+                              '-5%',
+                              style: theme.tabularStyle(
+                                fontSize: 13,
+                                color: theme.textPrimaryColor,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.volume_up_rounded,
-                        color: theme.textSecondaryColor,
-                        size: 22,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: FilledButton.icon(
+                            onPressed: () async {
+                              HapticFeedback.lightImpact();
+                              try {
+                                final res = await ref
+                                    .read(musicApiServiceProvider)
+                                    .toggleMuteVerified();
+                                if (!sheetCtx.mounted) return;
+                                ref.read(volumeProvider.notifier).state =
+                                    res.actualVolume;
+                                ref.read(isMutedProvider.notifier).state =
+                                    res.isMuted;
+                                setSheetState(
+                                    () => volumeNotApplied = !res.applied);
+                              } catch (_) {}
+                            },
+                            icon: Icon(
+                              isMuted
+                                  ? Icons.volume_up_rounded
+                                  : Icons.volume_off_rounded,
+                              size: 18,
+                            ),
+                            label: Text(isMuted ? l10n.unmute : l10n.mute),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: isMuted
+                                  ? theme.primaryColor
+                                  : theme.inputFillColor,
+                              foregroundColor: isMuted
+                                  ? theme.onPrimaryColor
+                                  : theme.textPrimaryColor,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              applyVolume(volumeValue + 5);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: theme.textPrimaryColor,
+                              side: BorderSide(color: theme.cardBorderColor),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: Text(
+                              '+5%',
+                              style: theme.tabularStyle(
+                                fontSize: 13,
+                                color: theme.textPrimaryColor,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (volumeNotApplied) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.warningColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: theme.warningColor.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.info_outline_rounded,
+                              size: 16,
+                              color: theme.warningColor,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                l10n.volumeNotSupported,
+                                style: theme.bodyStyle(
+                                  fontSize: 12,
+                                  color: theme.warningColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            applyVolume(volumeValue - 5);
-                          },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: theme.textPrimaryColor,
-                            side: BorderSide(color: theme.cardBorderColor),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: Text(
-                            '-5%',
-                            style: theme.tabularStyle(
-                              fontSize: 13,
-                              color: theme.textPrimaryColor,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
-                        child: FilledButton.icon(
-                          onPressed: () async {
-                            HapticFeedback.lightImpact();
-                            final nextMuted = !isMuted;
-                            ref.read(isMutedProvider.notifier).state =
-                                nextMuted;
-                            await _runAction(
-                              () => ref
-                                  .read(musicApiServiceProvider)
-                                  .sendControl('toggleMute'),
-                            );
-                          },
-                          icon: Icon(
-                            isMuted
-                                ? Icons.volume_up_rounded
-                                : Icons.volume_off_rounded,
-                            size: 18,
-                          ),
-                          label: Text(isMuted ? l10n.unmute : l10n.mute),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: isMuted
-                                ? theme.primaryColor
-                                : theme.inputFillColor,
-                            foregroundColor: isMuted
-                                ? theme.onPrimaryColor
-                                : theme.textPrimaryColor,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            applyVolume(volumeValue + 5);
-                          },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: theme.textPrimaryColor,
-                            side: BorderSide(color: theme.cardBorderColor),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: Text(
-                            '+5%',
-                            style: theme.tabularStyle(
-                              fontSize: 13,
-                              color: theme.textPrimaryColor,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -540,6 +598,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.listen<AsyncValue<MediaStatusModel>>(
       statusStreamProvider,
       (_, next) => _handleStatusUpdate(next),
+    );
+
+    ref.listen<AsyncValue<PlayerMetaUpdate>>(
+      playerMetaStreamProvider,
+      (_, next) {
+        next.whenData((meta) {
+          if (meta.volume != null) {
+            ref.read(volumeProvider.notifier).state = meta.volume!;
+          }
+          if (meta.isMuted != null) {
+            ref.read(isMutedProvider.notifier).state = meta.isMuted!;
+          }
+          if (meta.repeatMode != null) {
+            ref.read(repeatModeProvider.notifier).state = meta.repeatMode!;
+          }
+          if (meta.shuffle != null) {
+            ref.read(shuffleProvider.notifier).state = meta.shuffle!;
+          }
+        });
+      },
     );
 
     ref.listen<DiscoveryState>(discoveryProvider, (prev, next) {
@@ -1047,6 +1125,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final volumeValue = ref.watch(volumeProvider);
     final isMuted = ref.watch(isMutedProvider);
     final isShuffle = ref.watch(shuffleProvider);
+    final repeatMode = ref.watch(repeatModeProvider);
 
     final displayedElapsedSeconds = _scrubProgress != null
         ? ((status.track.durationMs * _scrubProgress!) / 1000).round()
@@ -1370,9 +1449,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 ),
                 SizedBox(height: compact ? 8 : 12),
 
-                // Subtle utility strip: -10s / volume readout / +10s
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                // Subtle utility strip: -10s / volume / repeat / +10s
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
                   children: [
                     _MiniChipButton(
                       icon: Icons.replay_10_rounded,
@@ -1385,7 +1466,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         );
                       },
                     ),
-                    const SizedBox(width: 12),
                     _MiniChipButton(
                       icon: isMuted
                           ? Icons.volume_off_rounded
@@ -1394,7 +1474,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       theme: theme,
                       onTap: () => _showVolumeSheet(context, theme),
                     ),
-                    const SizedBox(width: 12),
+                    _MiniChipButton(
+                      icon: repeatMode == 'ONE'
+                          ? Icons.repeat_one_rounded
+                          : Icons.repeat_rounded,
+                      label: repeatMode == 'ONE' ? '1' : l10n.repeat,
+                      isActive: repeatMode != 'NONE',
+                      theme: theme,
+                      onTap: () async {
+                        HapticFeedback.selectionClick();
+                        final nextMode = switch (repeatMode) {
+                          'NONE' => 'ALL',
+                          'ALL' => 'ONE',
+                          _ => 'NONE',
+                        };
+                        ref.read(repeatModeProvider.notifier).state = nextMode;
+                        await _runAction(
+                          () => ref
+                              .read(musicApiServiceProvider)
+                              .switchRepeat(iteration: 1),
+                        );
+                        _syncRepeatMode();
+                      },
+                    ),
                     _MiniChipButton(
                       icon: Icons.forward_10_rounded,
                       label: '+10s',
@@ -1466,19 +1568,25 @@ class _MiniChipButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final ThemeConfig theme;
+  final bool isActive;
   final VoidCallback onTap;
 
   const _MiniChipButton({
     required this.icon,
     required this.label,
     required this.theme,
+    this.isActive = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final fg = isActive ? theme.primaryColor : theme.textSecondaryColor;
     return Material(
-      color: Colors.transparent,
+      color: isActive
+          ? theme.primaryColor.withValues(alpha: 0.12)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
@@ -1487,13 +1595,13 @@ class _MiniChipButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: theme.textSecondaryColor),
-              const SizedBox(width: 5),
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 4),
               Text(
                 label,
                 style: theme.tabularStyle(
                   fontSize: 12,
-                  color: theme.textSecondaryColor,
+                  color: fg,
                 ),
               ),
             ],

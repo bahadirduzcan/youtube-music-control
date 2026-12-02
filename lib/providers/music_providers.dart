@@ -84,6 +84,12 @@ final statusStreamProvider = StreamProvider<MediaStatusModel>((ref) {
   return service.statusStream();
 });
 
+// Real-time auxiliary player metadata pushed over WebSocket (volume/mute/repeat/shuffle)
+final playerMetaStreamProvider = StreamProvider<PlayerMetaUpdate>((ref) {
+  final service = ref.watch(musicApiServiceProvider);
+  return service.metaStream;
+});
+
 // One-time status fetch provider
 final statusProvider = FutureProvider<MediaStatusModel>((ref) async {
   final service = ref.watch(musicApiServiceProvider);
@@ -94,6 +100,7 @@ final statusProvider = FutureProvider<MediaStatusModel>((ref) async {
 final volumeProvider = StateProvider<double>((ref) => 25);
 final isMutedProvider = StateProvider<bool>((ref) => false);
 final shuffleProvider = StateProvider<bool>((ref) => false);
+final repeatModeProvider = StateProvider<String>((ref) => 'NONE');
 
 // Control command provider
 final controlProvider =

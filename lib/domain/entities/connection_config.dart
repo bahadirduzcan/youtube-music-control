@@ -9,9 +9,9 @@ class ConnectionConfig {
     required this.authId,
   });
 
-  // Default values (matching current hardcoded values)
+  // Default values (Pear Desktop's official API server default port is 26538)
   static const defaultHost = '192.168.1.48';
-  static const defaultPort = 8877;
+  static const defaultPort = 26538;
   static const defaultAuthId = 'bahadir';
 
   /// Factory constructor for default configuration

@@ -16,7 +16,8 @@ class DiscoveryCancelToken {
 /// Discovers Pear Desktop / YouTube Music HTTP API servers on the local network.
 class NetworkDiscoveryService {
   /// Common ports used by Pear Desktop / YouTube Music API Server.
-  static const List<int> defaultPrimaryPorts = [8877, 26538];
+  /// 26538 is Pear Desktop's official default API Server port; 8877 is a common custom port.
+  static const List<int> defaultPrimaryPorts = [26538, 8877];
   static const List<int> defaultExtendedPorts = [26539, 9863];
 
   final http.Client? _injectedClient;
@@ -422,8 +423,9 @@ class NetworkDiscoveryService {
   }
 
   Future<bool> _verifyPearFingerprint(http.Client client, String baseUrl) async {
-    // 1. Check Pear Desktop's built-in Swagger spec/docs
-    for (final path in ['/swagger/json', '/swagger']) {
+    // 1. Check Pear Desktop's OpenAPI spec (/doc is the real Pear Desktop route;
+    //    keep /swagger/json and /swagger as secondary fallbacks).
+    for (final path in ['/doc', '/swagger/json', '/swagger']) {
       try {
         final resp = await client
             .get(Uri.parse('$baseUrl$path'))
@@ -432,7 +434,8 @@ class NetworkDiscoveryService {
           final lower = resp.body.toLowerCase();
           if (lower.contains('youtube music') ||
               lower.contains('/api/v1/song') ||
-              lower.contains('pear')) {
+              lower.contains('pear') ||
+              (path == '/swagger' && lower.contains('url: "/doc"'))) {
             return true;
           }
         }

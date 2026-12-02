@@ -96,6 +96,9 @@
   "idleTitle": "Çalan şarkı yok",
   "idleSubtitle": "YouTube Music üzerinden bir şarkı başlat veya buradan ara",
   "networkScannerTitle": "Ağdaki Sunucular",
-  "networkScannerSubtitle": "Aynı Wi-Fi ağındaki Pear Desktop portlarını (8877, 26538 vb.) tarar",
-  "customPortHint": "Farklı port taramak için üstteki Port alanına yazabilirsin"
+  "networkScannerSubtitle": "Aynı Wi-Fi ağındaki Pear Desktop portlarını (26538, 8877 vb.) tarar",
+  "customPortHint": "Farklı port taramak için üstteki Port alanına yazabilirsin",
+  "repeat": "Tekrar",
+  "volumeNotSupported": "Sunucu ses değişimini uygulamadı (Pear Desktop sürüm kısıtı olabilir)",
+  "removedFromQueue": "Sıradan kaldırıldı"
 }

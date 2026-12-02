@@ -271,6 +271,37 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     );
   }
 
+  Future<void> _onQueueItemRemove(
+    int queueIndex,
+    ThemeConfig theme,
+    AppLocalizations l10n,
+  ) async {
+    HapticFeedback.selectionClick();
+    try {
+      await ref.read(musicApiServiceProvider).removeFromQueue(queueIndex);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          theme.buildSnackBar(
+            message: l10n.removedFromQueue,
+            icon: Icons.check_circle_rounded,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        _loadQueue();
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          theme.buildSnackBar(
+            message: l10n.queueError,
+            icon: Icons.error_outline_rounded,
+            isError: true,
+          ),
+        );
+      }
+    }
+  }
+
   Widget _buildQueueItem(
     Map<String, dynamic> item,
     int index,
@@ -287,14 +318,22 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     try {
       if (item['title'] is Map) {
         final runs = (item['title'] as Map)['runs'];
-        if (runs is List && runs.isNotEmpty && runs[0] is Map) {
-          title = runs[0]['text']?.toString();
+        if (runs is List && runs.isNotEmpty) {
+          title = runs
+              .whereType<Map>()
+              .map((r) => r['text']?.toString() ?? '')
+              .join('')
+              .trim();
         }
       }
       if (item['longBylineText'] is Map) {
         final runs = (item['longBylineText'] as Map)['runs'];
-        if (runs is List && runs.isNotEmpty && runs[0] is Map) {
-          artist = runs[0]['text']?.toString();
+        if (runs is List && runs.isNotEmpty) {
+          final joined = runs
+              .whereType<Map>()
+              .map((r) => r['text']?.toString() ?? '')
+              .join('');
+          artist = joined.split(' • ').first.trim();
         }
       }
       if (item['thumbnail'] is Map) {
@@ -413,6 +452,18 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
                   ),
                 ),
               ],
+              if (!isSelected)
+                IconButton(
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: theme.textSecondaryColor.withValues(alpha: 0.7),
+                  ),
+                  constraints:
+                      const BoxConstraints(minWidth: 32, minHeight: 32),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _onQueueItemRemove(queueIndex, theme, l10n),
+                ),
             ],
           ),
         ),

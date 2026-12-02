@@ -233,9 +233,19 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get networkScannerSubtitle =>
-      'Aynı Wi-Fi ağındaki Pear Desktop portlarını (8877, 26538 vb.) tarar';
+      'Aynı Wi-Fi ağındaki Pear Desktop portlarını (26538, 8877 vb.) tarar';
 
   @override
   String get customPortHint =>
       'Farklı port taramak için üstteki Port alanına yazabilirsin';
+
+  @override
+  String get repeat => 'Tekrar';
+
+  @override
+  String get volumeNotSupported =>
+      'Sunucu ses değişimini uygulamadı (Pear Desktop sürüm kısıtı olabilir)';
+
+  @override
+  String get removedFromQueue => 'Sıradan kaldırıldı';
 }

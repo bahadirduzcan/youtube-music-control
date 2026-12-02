@@ -96,6 +96,9 @@
   "idleTitle": "Nothing playing",
   "idleSubtitle": "Start a track in YouTube Music or search from here",
   "networkScannerTitle": "Servers on Network",
-  "networkScannerSubtitle": "Scans your Wi-Fi for Pear Desktop ports (8877, 26538, etc.)",
-  "customPortHint": "Enter any custom port above to include it in the scan"
+  "networkScannerSubtitle": "Scans your Wi-Fi for Pear Desktop ports (26538, 8877, etc.)",
+  "customPortHint": "Enter any custom port above to include it in the scan",
+  "repeat": "Repeat",
+  "volumeNotSupported": "Server did not apply volume change (Pear Desktop API limitation)",
+  "removedFromQueue": "Removed from queue"
 }

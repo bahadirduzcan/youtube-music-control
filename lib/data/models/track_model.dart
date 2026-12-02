@@ -10,22 +10,28 @@ class TrackModel extends Track {
   });
 
   factory TrackModel.fromJson(Map<String, dynamic> json) {
-    // Handle both camelCase and PascalCase keys (from .NET JsonSerializer)
-    final durationValue = json['durationMs'] ??
-        json['DurationMs'] ??
-        json['songDuration'] ??
-        json['SongDuration'];
+    final int durationMs;
+    final msVal = json['durationMs'] ?? json['DurationMs'];
+    final secVal = json['songDuration'] ?? json['SongDuration'];
 
-    final int durationMs = _durationToMs(durationValue);
+    if (msVal is num && msVal >= 0) {
+      durationMs = msVal.round();
+    } else if (secVal is num && secVal >= 0) {
+      // Pear Desktop's songDuration is always in seconds (even for >1000s mixes).
+      durationMs = (secVal * 1000).round();
+    } else {
+      durationMs = 0;
+    }
 
     return TrackModel(
-      title: json['title'] ?? json['Title'] ?? '',
-      artist: json['artist'] ?? json['Artist'] ?? '',
-      album: json['album'] ?? json['Album'] ?? '',
-      albumArtUrl: json['albumArtUrl'] ??
-          json['AlbumArtUrl'] ??
-          json['imageSrc'] ??
-          json['ImageSrc'],
+      title: (json['title'] ?? json['Title'])?.toString() ?? '',
+      artist: (json['artist'] ?? json['Artist'])?.toString() ?? '',
+      album: (json['album'] ?? json['Album'])?.toString() ?? '',
+      albumArtUrl: (json['albumArtUrl'] ??
+              json['AlbumArtUrl'] ??
+              json['imageSrc'] ??
+              json['ImageSrc'])
+          ?.toString(),
       durationMs: durationMs,
     );
   }
@@ -37,15 +43,4 @@ class TrackModel extends Track {
         'albumArtUrl': albumArtUrl,
         'durationMs': durationMs,
       };
-
-  static int _durationToMs(dynamic value) {
-    if (value is num) {
-      if (value == 0) return 0;
-      if (value < 1000) {
-        return (value * 1000).round();
-      }
-      return value.round();
-    }
-    return 0;
-  }
 }

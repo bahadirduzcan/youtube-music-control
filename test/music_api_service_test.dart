@@ -109,9 +109,134 @@ void main() {
         throwsA(isA<MusicServiceException>()),
       );
     });
+
+    test('WebSocket authenticates with ?token= and streams PLAYER_INFO + REPEAT_CHANGED',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      String? receivedWsToken;
+
+      server.listen((req) async {
+        if (req.uri.path == '/auth/bahadir') {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'jwt-secret-token'}));
+          await req.response.close();
+        } else if (req.uri.path == '/api/v1/ws') {
+          receivedWsToken = req.uri.queryParameters['token'];
+          final ws = await WebSocketTransformer.upgrade(req);
+          if (receivedWsToken != 'jwt-secret-token') {
+            await ws.close(1008, 'Unauthorized');
+            return;
+          }
+          ws.add(jsonEncode({
+            'type': 'PLAYER_INFO',
+            'song': {
+              'title': 'Around the World',
+              'artist': 'Daft Punk',
+              'songDuration': 429,
+              'elapsedSeconds': 120,
+              'isPaused': false,
+            },
+            'isPlaying': true,
+            'position': 120,
+            'volume': 45,
+            'muted': false,
+            'repeat': 'ALL',
+            'shuffle': true,
+          }));
+          ws.add(jsonEncode({
+            'type': 'REPEAT_CHANGED',
+            'repeat': 'ONE',
+          }));
+        } else if (req.uri.path == '/api/v1/song') {
+          req.response.statusCode = HttpStatus.noContent;
+          await req.response.close();
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+        }
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      final metaEvents = <PlayerMetaUpdate>[];
+      final metaSub = api.metaStream.listen(metaEvents.add);
+      addTearDown(metaSub.cancel);
+
+      final firstSong = await api.statusStream().firstWhere(
+            (s) => s.track.title == 'Around the World',
+          );
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      expect(receivedWsToken, 'jwt-secret-token');
+      expect(firstSong.track.artist, 'Daft Punk');
+      expect(firstSong.state, PlaybackState.playing);
+      expect(metaEvents.any((m) => m.volume == 45 && m.shuffle == true), isTrue);
+      expect(metaEvents.any((m) => m.repeatMode == 'ONE'), isTrue);
+    });
+
+    test('setVolumeVerified detects no-op server volume response honestly',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      server.listen((req) async {
+        if (req.uri.path.startsWith('/auth/')) {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'tok'}));
+        } else if (req.uri.path == '/api/v1/volume' && req.method == 'GET') {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'state': 11, 'isMuted': false}));
+        } else if (req.uri.path == '/api/v1/volume' && req.method == 'POST') {
+          req.response.statusCode = HttpStatus.noContent;
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      final res = await api.setVolumeVerified(50);
+      expect(res.applied, isFalse);
+      expect(res.actualVolume, 11);
+    });
   });
 
   group('Models & Validators', () {
+    test('MediaStatusModel handles long >1000s mixes accurately in seconds', () {
+      final model = MediaStatusModel.fromJson({
+        'type': 'PLAYER_INFO',
+        'song': {
+          'title': '1-Hour Deep House Mix',
+          'artist': 'DJ Mix',
+          'songDuration': 3600,
+          'elapsedSeconds': 1500,
+          'isPaused': false,
+        },
+        'isPlaying': true,
+        'position': 1500,
+      });
+
+      expect(model.track.durationMs, 3600000);
+      expect(model.positionMs, 1500000);
+      expect(model.elapsedSeconds, 1500);
+      expect(model.totalSeconds, 3600);
+    });
+
     test('MediaStatusModel parses Pear Desktop song payload accurately', () {
       final model = MediaStatusModel.fromJson({
         'title': 'Instant Crush',
