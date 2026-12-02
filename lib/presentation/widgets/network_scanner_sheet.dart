@@ -288,10 +288,22 @@ class NetworkDiscoveryPanel extends ConsumerWidget {
                 theme: theme,
                 l10n: l10n,
                 onTap: () async {
-                  await ref
-                      .read(discoveryProvider.notifier)
-                      .connectToServer(server);
-                  onServerConnected?.call(server);
+                  try {
+                    await ref
+                        .read(discoveryProvider.notifier)
+                        .connectToServer(server);
+                    if (!context.mounted) return;
+                    onServerConnected?.call(server);
+                  } catch (_) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      theme.buildSnackBar(
+                        message: l10n.connectionFailed,
+                        icon: Icons.error_outline_rounded,
+                        isError: true,
+                      ),
+                    );
+                  }
                 },
               ),
             );

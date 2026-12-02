@@ -4,6 +4,13 @@ import 'package:controlapp/l10n/app_localizations.dart';
 class ConnectionValidators {
   ConnectionValidators._();
 
+  static final RegExp _ipv4Regex =
+      RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$');
+  static final RegExp _numericDotsOnlyRegex = RegExp(r'^[\d\.]+$');
+  static final RegExp _hostnameRegex = RegExp(
+    r'^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$',
+  );
+
   /// Validates IPv4 address or hostname.
   static String? validateHost(String? value, [AppLocalizations? l10n]) {
     if (value == null || value.trim().isEmpty) {
@@ -11,10 +18,12 @@ class ConnectionValidators {
     }
 
     final trimmed = value.trim();
+    if (trimmed.length > 253) {
+      return l10n?.enterValidHost ?? 'Enter a valid IP address or hostname';
+    }
 
     // IPv4 validation: x.x.x.x where x is 0-255
-    final ipv4Regex = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$');
-    if (ipv4Regex.hasMatch(trimmed)) {
+    if (_ipv4Regex.hasMatch(trimmed)) {
       final parts = trimmed.split('.');
       for (final part in parts) {
         final num = int.tryParse(part);
@@ -25,10 +34,13 @@ class ConnectionValidators {
       return null;
     }
 
-    // Hostname validation (supports mDNS .local hostnames)
-    final hostnameRegex =
-        RegExp(r'^[a-zA-Z0-9]([a-zA-Z0-9\-\.]{0,61}[a-zA-Z0-9])?$');
-    if (hostnameRegex.hasMatch(trimmed)) {
+    // Reject malformed all-numeric dot-separated inputs (e.g. 1.2.3.4.5 or 192.168)
+    if (_numericDotsOnlyRegex.hasMatch(trimmed)) {
+      return l10n?.enterValidHost ?? 'Enter a valid IP address or hostname';
+    }
+
+    // RFC-1123 hostname validation (supports mDNS .local hostnames)
+    if (_hostnameRegex.hasMatch(trimmed)) {
       return null;
     }
 

@@ -27,9 +27,9 @@ class NetworkDiscoveryService {
 
   NetworkDiscoveryService({
     http.Client? httpClient,
-    this.tcpTimeout = const Duration(milliseconds: 350),
-    this.httpTimeout = const Duration(milliseconds: 1200),
-    this.maxConcurrency = 48,
+    this.tcpTimeout = const Duration(milliseconds: 250),
+    this.httpTimeout = const Duration(milliseconds: 1000),
+    this.maxConcurrency = 64,
   }) : _injectedClient = httpClient;
 
   /// Builds a deduplicated priority-ordered list of ports to scan.
@@ -169,6 +169,7 @@ class NetworkDiscoveryService {
     List<String>? hostsOverride,
     List<int>? portsOverride,
     bool includeExtendedPorts = true,
+    bool stopOnFirstFound = false,
     DiscoveryCancelToken? cancelToken,
     void Function(DiscoveryProgress progress)? onProgress,
   }) async {
@@ -247,7 +248,7 @@ class NetworkDiscoveryService {
         }
 
         // Phase 2: All hosts in active local /24 subnets on primary ports
-        // Cap to at most 2 subnets so scanning stays fast (2–4s).
+        // Cap to at most 2 subnets so scanning stays fast.
         final activeSubnets = subnets.take(2).toList();
         for (final prefix in activeSubnets) {
           for (int i = 1; i <= 254; i++) {
@@ -271,9 +272,19 @@ class NetworkDiscoveryService {
 
       var scanned = 0;
       var total = priorityTargets.length + subnetTargets.length;
+      var lastEmitMs = -1000;
+      final emitClock = Stopwatch()..start();
 
-      void emit({bool done = false}) {
-        onProgress?.call(
+      bool shouldStop() =>
+          cancelToken?.isCancelled == true ||
+          (stopOnFirstFound && found.isNotEmpty);
+
+      void emit({bool done = false, bool force = false}) {
+        if (onProgress == null) return;
+        final nowMs = emitClock.elapsedMilliseconds;
+        if (!done && !force && (nowMs - lastEmitMs) < 80) return;
+        lastEmitMs = nowMs;
+        onProgress(
           DiscoveryProgress(
             scannedTargets: scanned,
             totalTargets: total,
@@ -284,53 +295,56 @@ class NetworkDiscoveryService {
         );
       }
 
-      emit();
+      emit(force: true);
 
-      Future<void> runBatch(List<({String host, int port})> targets) async {
-        for (int i = 0; i < targets.length; i += maxConcurrency) {
-          if (cancelToken?.isCancelled == true) return;
-          final end = (i + maxConcurrency).clamp(0, targets.length);
-          final chunk = targets.sublist(i, end);
+      // Sliding worker pool avoids head-of-line blocking: fast-rejected LAN IPs
+      // immediately release their slot instead of waiting on slow/dead timeouts.
+      Future<void> runPool(List<({String host, int port})> targets) async {
+        if (targets.isEmpty || shouldStop()) return;
+        var nextIndex = 0;
+        final workerCount = targets.length < maxConcurrency
+            ? targets.length
+            : maxConcurrency;
 
-          final results = await Future.wait(
-            chunk.map(
-              (t) => probeServer(
-                host: t.host,
-                port: t.port,
-                authId: authId,
-                httpClient: client,
-                cancelToken: cancelToken,
-              ),
-            ),
-          );
-
-          for (final server in results) {
+        Future<void> worker() async {
+          while (!shouldStop()) {
+            final idx = nextIndex++;
+            if (idx >= targets.length) return;
+            final t = targets[idx];
+            final server = await probeServer(
+              host: t.host,
+              port: t.port,
+              authId: authId,
+              httpClient: client,
+              cancelToken: cancelToken,
+            );
+            var newlyFound = false;
             if (server != null && foundKeys.add(server.address)) {
               found.add(server);
               found.sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
+              newlyFound = true;
             }
+            scanned++;
+            emit(force: newlyFound);
           }
-
-          scanned += chunk.length;
-          emit();
         }
+
+        await Future.wait(List.generate(workerCount, (_) => worker()));
       }
 
-      await runBatch(priorityTargets);
-      if (cancelToken?.isCancelled != true) {
-        await runBatch(subnetTargets);
+      await runPool(priorityTargets);
+      if (!shouldStop()) {
+        await runPool(subnetTargets);
       }
 
       // Only scan extended ports across the subnet if nothing was found on primary ports
-      if (found.isEmpty &&
-          extendedTargets.isNotEmpty &&
-          cancelToken?.isCancelled != true) {
+      if (found.isEmpty && extendedTargets.isNotEmpty && !shouldStop()) {
         total += extendedTargets.length;
-        emit();
-        await runBatch(extendedTargets);
+        emit(force: true);
+        await runPool(extendedTargets);
       }
 
-      emit(done: true);
+      emit(done: true, force: true);
       return List<DiscoveredServer>.unmodifiable(found);
     } finally {
       if (ownsClient) {

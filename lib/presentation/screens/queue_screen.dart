@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/parsers/ytm_parsers.dart';
 import '../../providers/music_providers.dart';
 import '../utils/theme_config.dart';
 
@@ -15,7 +16,8 @@ class QueueScreen extends ConsumerStatefulWidget {
 
 class _QueueScreenState extends ConsumerState<QueueScreen> {
   final ScrollController _scrollController = ScrollController();
-  Map<String, dynamic>? _queueData;
+  List<QueueTrackItem> _items = const [];
+  bool _hasLoadedOnce = false;
   bool _isLoading = true;
   bool _hasAutoScrolled = false;
   int? _switchingIndex;
@@ -34,7 +36,7 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
   }
 
   Future<void> _loadQueue({bool showSpinner = true}) async {
-    if (showSpinner || _queueData == null) {
+    if (showSpinner || !_hasLoadedOnce) {
       setState(() {
         _isLoading = true;
         _error = null;
@@ -42,10 +44,11 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     }
 
     try {
-      final queueInfo = await ref.read(musicApiServiceProvider).getQueue();
+      final parsed = await ref.read(musicApiServiceProvider).getQueueItems();
       if (!mounted) return;
       setState(() {
-        _queueData = queueInfo;
+        _items = parsed;
+        _hasLoadedOnce = true;
         _isLoading = false;
         _error = null;
       });
@@ -63,8 +66,7 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
   }
 
   void _scrollToSelectedItem() {
-    final items = _parseQueueItems();
-    final selectedPos = items.indexWhere((item) => item['selected'] == true);
+    final selectedPos = _items.indexWhere((item) => item.isSelected);
     if (selectedPos <= 2) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
@@ -73,45 +75,6 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
           .clamp(0.0, _scrollController.position.maxScrollExtent);
       _scrollController.jumpTo(targetOffset);
     });
-  }
-
-  List<Map<String, dynamic>> _parseQueueItems() {
-    final queueItems = <Map<String, dynamic>>[];
-    if (_queueData == null || !_queueData!.containsKey('items')) {
-      return queueItems;
-    }
-    try {
-      final items = _queueData!['items'];
-      if (items is! List) return queueItems;
-      for (int i = 0; i < items.length; i++) {
-        final item = items[i];
-        if (item is! Map) continue;
-        Map<String, dynamic>? renderer;
-        if (item.containsKey('playlistPanelVideoWrapperRenderer') &&
-            item['playlistPanelVideoWrapperRenderer'] is Map) {
-          final wrapper = item['playlistPanelVideoWrapperRenderer'] as Map;
-          if (wrapper['primaryRenderer'] is Map) {
-            final primary = wrapper['primaryRenderer'] as Map;
-            if (primary['playlistPanelVideoRenderer'] is Map) {
-              renderer = Map<String, dynamic>.from(
-                primary['playlistPanelVideoRenderer'] as Map,
-              );
-            }
-          }
-        } else if (item['playlistPanelVideoRenderer'] is Map) {
-          renderer = Map<String, dynamic>.from(
-            item['playlistPanelVideoRenderer'] as Map,
-          );
-        }
-        if (renderer != null) {
-          renderer['_queueIndex'] = i;
-          queueItems.add(renderer);
-        }
-      }
-    } catch (_) {
-      return const [];
-    }
-    return queueItems;
   }
 
   Future<void> _onQueueItemTap(
@@ -125,11 +88,12 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     try {
       final api = ref.read(musicApiServiceProvider);
       await api.setQueueIndex(queueIndex);
-      await Future.delayed(const Duration(milliseconds: 350));
+      await Future.delayed(const Duration(milliseconds: 300));
       if (!mounted) return;
-      await api.refreshStatus();
-      if (!mounted) return;
-      await _loadQueue(showSpinner: false);
+      await Future.wait([
+        api.refreshStatus(),
+        _loadQueue(showSpinner: false),
+      ]);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -143,6 +107,39 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     } finally {
       if (mounted) {
         setState(() => _switchingIndex = null);
+      }
+    }
+  }
+
+  Future<void> _onQueueItemRemove(
+    int queueIndex,
+    ThemeConfig theme,
+    AppLocalizations l10n,
+  ) async {
+    HapticFeedback.selectionClick();
+    try {
+      await ref.read(musicApiServiceProvider).removeFromQueue(queueIndex);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        theme.buildSnackBar(
+          message: l10n.removedFromQueue,
+          icon: Icons.check_circle_rounded,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      await Future.delayed(const Duration(milliseconds: 220));
+      if (mounted) {
+        _loadQueue(showSpinner: false);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          theme.buildSnackBar(
+            message: l10n.queueError,
+            icon: Icons.error_outline_rounded,
+            isError: true,
+          ),
+        );
       }
     }
   }
@@ -271,8 +268,7 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
       );
     }
 
-    final queueItems = _parseQueueItems();
-    if (queueItems.isEmpty) {
+    if (_items.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -302,100 +298,22 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
       child: ListView.separated(
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        itemCount: queueItems.length,
+        itemCount: _items.length,
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (context, index) =>
-            _buildQueueItem(queueItems[index], index, theme, l10n),
+            _buildQueueItem(_items[index], index, theme, l10n),
       ),
     );
   }
 
-  Future<void> _onQueueItemRemove(
-    int queueIndex,
-    ThemeConfig theme,
-    AppLocalizations l10n,
-  ) async {
-    HapticFeedback.selectionClick();
-    try {
-      await ref.read(musicApiServiceProvider).removeFromQueue(queueIndex);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        theme.buildSnackBar(
-          message: l10n.removedFromQueue,
-          icon: Icons.check_circle_rounded,
-          duration: const Duration(seconds: 2),
-        ),
-      );
-      await Future.delayed(const Duration(milliseconds: 250));
-      if (mounted) {
-        _loadQueue(showSpinner: false);
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          theme.buildSnackBar(
-            message: l10n.queueError,
-            icon: Icons.error_outline_rounded,
-            isError: true,
-          ),
-        );
-      }
-    }
-  }
-
   Widget _buildQueueItem(
-    Map<String, dynamic> item,
+    QueueTrackItem item,
     int index,
     ThemeConfig theme,
     AppLocalizations l10n,
   ) {
-    String? title;
-    String? artist;
-    String? thumbnail;
-    String? duration;
-    final isSelected = item['selected'] == true;
-    final queueIndex = item['_queueIndex'] as int? ?? index;
-
-    try {
-      if (item['title'] is Map) {
-        final runs = (item['title'] as Map)['runs'];
-        if (runs is List && runs.isNotEmpty) {
-          title = runs
-              .whereType<Map>()
-              .map((r) => r['text']?.toString() ?? '')
-              .join('')
-              .trim();
-        }
-      }
-      if (item['longBylineText'] is Map) {
-        final runs = (item['longBylineText'] as Map)['runs'];
-        if (runs is List && runs.isNotEmpty) {
-          final joined = runs
-              .whereType<Map>()
-              .map((r) => r['text']?.toString() ?? '')
-              .join('');
-          artist = joined.split(' • ').first.trim();
-        }
-      }
-      if (item['thumbnail'] is Map) {
-        final thumbs = (item['thumbnail'] as Map)['thumbnails'];
-        if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
-          thumbnail = (thumbs.last as Map)['url']?.toString();
-        }
-      }
-      if (item['lengthText'] is Map) {
-        final runs = (item['lengthText'] as Map)['runs'];
-        if (runs is List && runs.isNotEmpty && runs[0] is Map) {
-          duration = runs[0]['text']?.toString();
-        }
-      }
-    } catch (_) {}
-
-    if (title == null || title.trim().isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    final isSwitchingThis = _switchingIndex == queueIndex;
+    final isSelected = item.isSelected;
+    final isSwitchingThis = _switchingIndex == item.queueIndex;
 
     return Material(
       color: Colors.transparent,
@@ -403,7 +321,7 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
         borderRadius: BorderRadius.circular(16),
         onTap: (isSelected || _switchingIndex != null)
             ? null
-            : () => _onQueueItemTap(queueIndex, theme, l10n),
+            : () => _onQueueItemTap(item.queueIndex, theme, l10n),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
@@ -450,11 +368,12 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
               const SizedBox(width: 8),
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: (thumbnail != null && thumbnail.isNotEmpty)
+                child: (item.thumbnail != null && item.thumbnail!.isNotEmpty)
                     ? Image.network(
-                        thumbnail,
+                        item.thumbnail!,
                         width: 48,
                         height: 48,
+                        cacheWidth: 144,
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) =>
                             _buildPlaceholderImage(theme),
@@ -468,7 +387,7 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      title,
+                      item.title,
                       style: theme.bodyStyle(
                         fontSize: 14.5,
                         fontWeight:
@@ -480,10 +399,10 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (artist != null && artist.trim().isNotEmpty) ...[
+                    if (item.artist.isNotEmpty) ...[
                       const SizedBox(height: 3),
                       Text(
-                        artist,
+                        item.artist,
                         style: theme.bodyStyle(
                           fontSize: 12.5,
                           color: theme.textSecondaryColor,
@@ -495,10 +414,10 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
                   ],
                 ),
               ),
-              if (duration != null && duration.isNotEmpty) ...[
+              if (item.duration != null && item.duration!.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 Text(
-                  duration,
+                  item.duration!,
                   style: theme.tabularStyle(
                     fontSize: 12,
                     color: theme.textSecondaryColor,
@@ -515,7 +434,8 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
                   constraints:
                       const BoxConstraints(minWidth: 32, minHeight: 32),
                   padding: EdgeInsets.zero,
-                  onPressed: () => _onQueueItemRemove(queueIndex, theme, l10n),
+                  onPressed: () =>
+                      _onQueueItemRemove(item.queueIndex, theme, l10n),
                 ),
             ],
           ),

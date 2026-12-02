@@ -16,12 +16,14 @@ class SettingsService {
 
   SettingsService(this._prefs);
 
-  /// Load connection configuration from SharedPreferences
-  /// Returns default values if not yet saved or on any read error
-  Future<ConnectionConfig> loadConfig() async {
+  /// Synchronously load connection configuration from SharedPreferences.
+  /// Returns default values if not yet saved or on any read error.
+  ConnectionConfig loadConfigSync() {
     try {
       final host = _prefs.getString(_keyHost);
-      final resolvedHost = (host != null && host.isNotEmpty) ? host : ConnectionConfig.defaultHost;
+      final resolvedHost = (host != null && host.isNotEmpty)
+          ? host
+          : ConnectionConfig.defaultHost;
 
       int port;
       try {
@@ -31,7 +33,9 @@ class SettingsService {
       }
 
       final authId = _prefs.getString(_keyAuthId);
-      final resolvedAuthId = (authId != null && authId.isNotEmpty) ? authId : ConnectionConfig.defaultAuthId;
+      final resolvedAuthId = (authId != null && authId.isNotEmpty)
+          ? authId
+          : ConnectionConfig.defaultAuthId;
 
       return ConnectionConfig(
         host: resolvedHost,
@@ -42,6 +46,10 @@ class SettingsService {
       return ConnectionConfig.defaults();
     }
   }
+
+  /// Load connection configuration from SharedPreferences
+  /// Returns default values if not yet saved or on any read error
+  Future<ConnectionConfig> loadConfig() async => loadConfigSync();
 
   /// Save connection configuration to SharedPreferences
   Future<void> saveConfig(ConnectionConfig config) async {

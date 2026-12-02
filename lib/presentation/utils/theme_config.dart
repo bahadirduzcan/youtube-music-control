@@ -262,7 +262,21 @@ class ThemeConfig {
         ),
       ];
 
-  /// Typography helpers (unified Space Grotesk display + Inter body)
+  static final Map<FontWeight, TextStyle> _displayBaseCache = {};
+  static final Map<FontWeight, TextStyle> _bodyBaseCache = {};
+
+  static TextStyle _baseDisplay(FontWeight weight) =>
+      _displayBaseCache.putIfAbsent(
+        weight,
+        () => GoogleFonts.spaceGrotesk(fontWeight: weight),
+      );
+
+  static TextStyle _baseBody(FontWeight weight) => _bodyBaseCache.putIfAbsent(
+        weight,
+        () => GoogleFonts.inter(fontWeight: weight),
+      );
+
+  /// Typography helpers (cached Space Grotesk display + Inter body)
   TextStyle displayStyle({
     double fontSize = 22,
     FontWeight fontWeight = FontWeight.w700,
@@ -270,9 +284,8 @@ class ThemeConfig {
     double? letterSpacing,
     double? height,
   }) {
-    return GoogleFonts.spaceGrotesk(
+    return _baseDisplay(fontWeight).copyWith(
       fontSize: fontSize,
-      fontWeight: fontWeight,
       color: color ?? textPrimaryColor,
       letterSpacing: letterSpacing,
       height: height,
@@ -285,9 +298,8 @@ class ThemeConfig {
     Color? color,
     double? height,
   }) {
-    return GoogleFonts.inter(
+    return _baseBody(fontWeight).copyWith(
       fontSize: fontSize,
-      fontWeight: fontWeight,
       color: color ?? textPrimaryColor,
       height: height,
     );
@@ -298,9 +310,8 @@ class ThemeConfig {
     FontWeight fontWeight = FontWeight.w600,
     Color? color,
   }) {
-    return GoogleFonts.spaceGrotesk(
+    return _baseDisplay(fontWeight).copyWith(
       fontSize: fontSize,
-      fontWeight: fontWeight,
       color: color ?? textSecondaryColor,
       fontFeatures: const [FontFeature.tabularFigures()],
     );

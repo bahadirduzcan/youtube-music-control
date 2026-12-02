@@ -20,11 +20,12 @@ class MediaStatus {
   });
 
   double get progress {
-    if (track.durationMs == 0) return 0;
-    return (positionMs / track.durationMs).clamp(0, 1);
+    if (track.durationMs <= 0) return 0;
+    return (positionMs / track.durationMs).clamp(0.0, 1.0);
   }
 
   int get elapsedSeconds {
+    if (positionMs <= 0) return 0;
     final elapsed = positionMs ~/ 1000;
     final total = track.durationMs ~/ 1000;
     // Never show elapsed time beyond total duration
@@ -32,7 +33,7 @@ class MediaStatus {
     return elapsed;
   }
 
-  int get totalSeconds => (track.durationMs ~/ 1000);
+  int get totalSeconds => track.durationMs <= 0 ? 0 : (track.durationMs ~/ 1000);
 
   @override
   String toString() =>

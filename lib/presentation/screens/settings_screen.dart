@@ -50,6 +50,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _testConnection(AppLocalizations l10n) async {
+    FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
     final port = int.tryParse(_portController.text.trim());
     if (port == null) return;
@@ -87,6 +88,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _saveSettings(ThemeConfig theme, AppLocalizations l10n) async {
+    FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isSaving = true);
@@ -733,26 +735,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _buildSleepTimerCard(ThemeConfig theme, AppLocalizations l10n) {
-    final timerState = ref.watch(sleepTimerProvider);
-    final isActive = timerState.isActive;
+    return Consumer(
+      builder: (context, ref, _) {
+        final timerState = ref.watch(sleepTimerProvider);
+        final isActive = timerState.isActive;
 
-    return _SectionCard(
-      theme: theme,
-      icon: Icons.bedtime_rounded,
-      title: l10n.sleepTimer,
-      trailing: isActive
-          ? Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: theme.primaryColor,
-                shape: BoxShape.circle,
-              ),
-            )
-          : null,
-      child: isActive
-          ? _buildActiveTimer(timerState, theme, l10n)
-          : _buildTimerOptions(theme, l10n),
+        return _SectionCard(
+          theme: theme,
+          icon: Icons.bedtime_rounded,
+          title: l10n.sleepTimer,
+          trailing: isActive
+              ? Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: theme.primaryColor,
+                    shape: BoxShape.circle,
+                  ),
+                )
+              : null,
+          child: isActive
+              ? _buildActiveTimer(timerState, theme, l10n)
+              : _buildTimerOptions(theme, l10n),
+        );
+      },
     );
   }
 
@@ -888,13 +894,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             const SizedBox(width: 10),
             FilledButton(
               onPressed: () {
+                FocusScope.of(context).unfocus();
                 final minutes =
                     int.tryParse(_customMinutesController.text.trim());
-                if (minutes != null && minutes > 0) {
+                if (minutes != null && minutes >= 1 && minutes <= 1440) {
                   ref
                       .read(sleepTimerProvider.notifier)
                       .start(Duration(minutes: minutes));
                   _customMinutesController.clear();
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    theme.buildSnackBar(
+                      message: '1–1440 ${l10n.minutes.toLowerCase()}',
+                      icon: Icons.info_outline_rounded,
+                      isError: true,
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
                 }
               },
               style: FilledButton.styleFrom(

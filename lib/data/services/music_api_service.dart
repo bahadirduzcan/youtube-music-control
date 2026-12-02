@@ -7,6 +7,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../models/media_status_model.dart';
 import '../../domain/entities/media_status.dart';
 import '../models/track_model.dart';
+import '../parsers/ytm_parsers.dart';
 
 class MusicServiceException implements Exception {
   final String message;
@@ -174,6 +175,15 @@ class MusicApiService {
     }
   }
 
+  Map<String, dynamic> _decodeJsonMap(String body, String contextLabel) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    throw MusicServiceException('Invalid JSON response for $contextLabel');
+  }
+
   /// Fetch current playback status (one-time request)
   Future<MediaStatusModel> getStatus() async {
     final response = await _authorizedRequest(
@@ -184,7 +194,7 @@ class MusicApiService {
     ).timeout(const Duration(seconds: 5));
 
     if (response.statusCode == 200) {
-      final json = jsonDecode(response.body);
+      final json = _decodeJsonMap(response.body, 'status');
       return MediaStatusModel.fromJson(json);
     } else if (response.statusCode == 204) {
       return MediaStatusModel.fromJson({});
@@ -693,11 +703,19 @@ class MusicApiService {
 
   /// Send a control command (play, pause, next, prev, stop)
   Future<void> sendControl(String action) async {
+    final beforeTrackKey = _lastStatus == null
+        ? null
+        : '${_lastStatus!.track.videoId ?? _lastStatus!.track.title}_${_lastStatus!.track.artist}';
+
     switch (action) {
       case 'previous':
+        _optimisticGuardUntil = null;
+        _optimisticState = null;
         await _post('/api/v1/previous');
         break;
       case 'next':
+        _optimisticGuardUntil = null;
+        _optimisticState = null;
         await _post('/api/v1/next');
         break;
       case 'play':
@@ -718,25 +736,33 @@ class MusicApiService {
         break;
       case 'toggleMute':
         await _post('/api/v1/toggle-mute');
-        break;
+        return;
       case 'volumeUp':
         await _changeVolumeBy(1);
-        break;
+        return;
       case 'volumeDown':
         await _changeVolumeBy(-1);
-        break;
+        return;
       default:
         throw MusicServiceException('Unsupported action: $action');
     }
 
-    // Always fetch status after control actions to sync state + position.
-    // For play/pause we already applied local state above for instant UI,
-    // but we still need server sync for accurate position.
+    // Fetch status after playback/track actions to sync state + position.
     try {
       final isTrackChange = action == 'previous' || action == 'next';
-      final isPlayPause = action == 'play' || action == 'pause' || action == 'togglePlay';
-      await Future.delayed(Duration(milliseconds: isTrackChange ? 500 : 300));
+      final isPlayPause =
+          action == 'play' || action == 'pause' || action == 'togglePlay';
+      await Future.delayed(Duration(milliseconds: isTrackChange ? 350 : 250));
       if (_disposed) return;
+
+      // If WebSocket already delivered the new track during the short wait,
+      // skip the redundant HTTP /api/v1/song round-trip.
+      if (isTrackChange && beforeTrackKey != null && _lastStatus != null) {
+        final afterTrackKey =
+            '${_lastStatus!.track.videoId ?? _lastStatus!.track.title}_${_lastStatus!.track.artist}';
+        if (afterTrackKey != beforeTrackKey) return;
+      }
+
       final status = await getStatus();
       if (_disposed) return;
 
@@ -967,7 +993,7 @@ class MusicApiService {
     }
   }
 
-  /// Get current queue
+  /// Get current queue (raw map)
   Future<Map<String, dynamic>?> getQueue() async {
     final response = await _authorizedRequest(
       (headers) => _httpClient.get(
@@ -977,9 +1003,26 @@ class MusicApiService {
     ).timeout(const Duration(seconds: 5));
 
     if (response.statusCode == 200) {
-      return jsonDecode(response.body) as Map<String, dynamic>;
+      return _decodeJsonMap(response.body, 'queue');
     } else if (response.statusCode == 204) {
       return null;
+    }
+    throw MusicServiceException('Failed to fetch queue: ${response.statusCode}');
+  }
+
+  /// Fetches and parses `/api/v1/queue` off the UI thread for smooth scrolling.
+  Future<List<QueueTrackItem>> getQueueItems() async {
+    final response = await _authorizedRequest(
+      (headers) => _httpClient.get(
+        Uri.parse('$_baseUrl/api/v1/queue'),
+        headers: headers,
+      ),
+    ).timeout(const Duration(seconds: 5));
+
+    if (response.statusCode == 200) {
+      return parseQueueBodyAsync(response.body);
+    } else if (response.statusCode == 204) {
+      return const [];
     }
     throw MusicServiceException('Failed to fetch queue: ${response.statusCode}');
   }
@@ -1061,7 +1104,7 @@ class MusicApiService {
     }
   }
 
-  /// Search for music
+  /// Search for music (raw map)
   Future<Map<String, dynamic>> search(String query,
       {String? params, String? continuation}) async {
     final body = <String, dynamic>{'query': query};
@@ -1077,7 +1120,31 @@ class MusicApiService {
     ).timeout(const Duration(seconds: 10));
 
     if (response.statusCode == 200) {
-      return jsonDecode(response.body) as Map<String, dynamic>;
+      return _decodeJsonMap(response.body, 'search');
+    } else {
+      throw MusicServiceException(
+        'Search failed: ${response.statusCode}',
+      );
+    }
+  }
+
+  /// Searches and parses Innertube JSON off the UI thread in a background isolate.
+  Future<List<SearchTrackItem>> searchTracks(String query,
+      {String? params, String? continuation}) async {
+    final body = <String, dynamic>{'query': query};
+    if (params != null) body['params'] = params;
+    if (continuation != null) body['continuation'] = continuation;
+
+    final response = await _authorizedRequest(
+      (headers) => _httpClient.post(
+        Uri.parse('$_baseUrl/api/v1/search'),
+        headers: headers,
+        body: jsonEncode(body),
+      ),
+    ).timeout(const Duration(seconds: 10));
+
+    if (response.statusCode == 200) {
+      return parseSearchBodyAsync(response.body);
     } else {
       throw MusicServiceException(
         'Search failed: ${response.statusCode}',
@@ -1129,9 +1196,12 @@ class MusicApiService {
   /// Play a video immediately by verifying its actual queue index before jumping.
   Future<void> playNow(
     String videoId, {
-    Duration pollInterval = const Duration(milliseconds: 180),
+    Duration pollInterval = const Duration(milliseconds: 110),
     Duration pollTimeout = const Duration(milliseconds: 4000),
   }) async {
+    _optimisticGuardUntil = null;
+    _optimisticState = null;
+
     // 1. Read current queue snapshot before inserting
     Map<String, dynamic>? beforeQueue;
     try {
@@ -1145,11 +1215,11 @@ class MusicApiService {
     if (existingIndex >= 0) {
       if (existingIndex == beforeSnap.selectedIndex) {
         await _post('/api/v1/play');
+        await refreshStatus();
       } else {
         await setQueueIndex(existingIndex);
-        await _ensurePlayingAfterSwitch();
+        await _syncAndEnsurePlayingAfterSwitch();
       }
-      await refreshStatus();
       return;
     }
 
@@ -1208,19 +1278,31 @@ class MusicApiService {
       );
     }
 
-    // 4. Jump to the verified queue index & ensure playback starts
+    // 4. Jump to the verified queue index & sync/ensure playback in one round-trip
     await setQueueIndex(targetIndex);
-    await _ensurePlayingAfterSwitch();
-    await refreshStatus();
+    await _syncAndEnsurePlayingAfterSwitch();
   }
 
-  Future<void> _ensurePlayingAfterSwitch() async {
-    await Future.delayed(const Duration(milliseconds: 350));
+  /// Single-round-trip sync + play guarantee after switching queue index.
+  Future<void> _syncAndEnsurePlayingAfterSwitch() async {
+    _optimisticState = PlaybackState.playing;
+    _optimisticGuardUntil = DateTime.now().add(const Duration(seconds: 2));
+    await Future.delayed(const Duration(milliseconds: 260));
     if (_disposed) return;
     try {
       final status = await getStatus();
-      if (!_disposed && status.state != PlaybackState.playing) {
+      if (_disposed) return;
+      if (status.state != PlaybackState.playing) {
         await _post('/api/v1/play');
+      }
+      final merged = MediaStatusModel(
+        track: status.track,
+        state: PlaybackState.playing,
+        positionMs: status.positionMs,
+      );
+      _emitStatus(merged);
+      if (merged.track.durationMs > 0) {
+        _startProgress();
       }
     } catch (_) {}
   }

@@ -166,5 +166,36 @@ void main() {
       );
       expect(results, isEmpty);
     });
+
+    test('stopOnFirstFound returns immediately once a server is discovered',
+        () async {
+      final server1 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final server2 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server1.close);
+      addTearDown(server2.close);
+
+      for (final s in [server1, server2]) {
+        s.listen((req) {
+          if (req.uri.path == '/api/v1/song') {
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..write(jsonEncode({'title': 'Fast Song', 'artist': 'Artist'}));
+          } else {
+            req.response.statusCode = HttpStatus.notFound;
+          }
+          req.response.close();
+        });
+      }
+
+      final discovery = NetworkDiscoveryService(maxConcurrency: 1);
+      final results = await discovery.discoverServers(
+        hostsOverride: const ['127.0.0.1'],
+        portsOverride: [server1.port, server2.port],
+        stopOnFirstFound: true,
+      );
+
+      expect(results, hasLength(1));
+      expect(results.first.port, server1.port);
+    });
   });
 }

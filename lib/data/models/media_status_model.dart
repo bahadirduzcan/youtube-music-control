@@ -9,11 +9,11 @@ class MediaStatusModel extends MediaStatus {
   });
 
   factory MediaStatusModel.fromJson(Map<String, dynamic> json) {
-    final Map<String, dynamic> trackJson = (json['song'] ??
-            json['Song'] ??
-            json['track'] ??
-            json['Track']) as Map<String, dynamic>? ??
-        json;
+    final dynamic rawNested =
+        json['song'] ?? json['Song'] ?? json['track'] ?? json['Track'];
+    final Map<String, dynamic> trackJson = rawNested is Map
+        ? Map<String, dynamic>.from(rawNested)
+        : json;
 
     final PlaybackState playbackState = _parseState(json, trackJson);
     final int positionMs = _resolvePositionMs(json, trackJson);

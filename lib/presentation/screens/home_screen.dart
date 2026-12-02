@@ -31,12 +31,13 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
   MediaStatus? _lastValidStatus;
+  final ValueNotifier<int> _positionMsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<double?> _scrubProgressNotifier = ValueNotifier<double?>(null);
   int _errorCount = 0;
   bool _timedOut = false;
   bool _isLiked = false;
   bool _isDisliked = false;
   String? _currentTrackId;
-  double? _scrubProgress;
   Timer? _connectionTimer;
 
   @override
@@ -45,9 +46,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.addObserver(this);
     _startConnectionTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _syncVolume();
-      _syncShuffle();
-      _syncRepeatMode();
+      if (!mounted) return;
+      final existing = ref.read(statusStreamProvider);
+      if (existing.hasValue) {
+        _handleStatusUpdate(existing);
+      }
+      Future.wait([
+        _syncVolume(),
+        _syncShuffle(),
+        _syncRepeatMode(),
+      ]);
     });
   }
 
@@ -55,16 +63,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _connectionTimer?.cancel();
+    _positionMsNotifier.dispose();
+    _scrubProgressNotifier.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      ref.read(musicApiServiceProvider).refreshStatus();
-      _syncVolume();
-      _syncShuffle();
-      _syncRepeatMode();
+      Future.wait([
+        ref.read(musicApiServiceProvider).refreshStatus(),
+        _syncVolume(),
+        _syncShuffle(),
+        _syncRepeatMode(),
+      ]);
     }
   }
 
@@ -165,10 +177,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 : '${resolved.track.title}_${resolved.track.artist}';
         final trackChanged = _currentTrackId != newTrackId;
 
+        final prev = _lastValidStatus;
+        final onlyPositionChanged = prev != null &&
+            !trackChanged &&
+            prev.state == resolved.state &&
+            prev.track.title == resolved.track.title &&
+            prev.track.artist == resolved.track.artist &&
+            prev.track.albumArtUrl == resolved.track.albumArtUrl &&
+            prev.track.durationMs == resolved.track.durationMs &&
+            prev.track.videoId == resolved.track.videoId &&
+            prev.track.url == resolved.track.url &&
+            _errorCount == 0 &&
+            !_timedOut;
+
         _connectionTimer?.cancel();
-        if (mounted) {
+        _lastValidStatus = resolved;
+        _positionMsNotifier.value = resolved.positionMs;
+
+        if (!onlyPositionChanged && mounted) {
+          if (trackChanged) {
+            _scrubProgressNotifier.value = null;
+          }
           setState(() {
-            _lastValidStatus = resolved;
             _errorCount = 0;
             _timedOut = false;
             if (trackChanged) {
@@ -185,8 +215,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
         if (trackChanged && resolved.track.title.isNotEmpty) {
           _syncLikeState(newTrackId);
-          _syncVolume();
-          _syncShuffle();
         }
       },
       error: (_, __) {
@@ -614,10 +642,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    final statusAsync = ref.watch(statusStreamProvider);
     final currentTheme = ref.watch(themeProvider);
     final theme = ThemeConfig(currentTheme);
-    final discovery = ref.watch(discoveryProvider);
+    final isScanning = ref.watch(discoveryProvider.select((d) => d.isScanning));
     final l10n = AppLocalizations.of(context)!;
 
     ref.listen<AsyncValue<MediaStatusModel>>(
@@ -648,6 +675,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.listen<DiscoveryState>(discoveryProvider, (prev, next) {
       final server = next.autoConnectedServer;
       if (server != null && prev?.autoConnectedServer != server) {
+        _positionMsNotifier.value = 0;
+        _scrubProgressNotifier.value = null;
         setState(() {
           _lastValidStatus = null;
           _errorCount = 0;
@@ -670,6 +699,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       musicConfigProvider,
       (prev, next) {
         if (prev != null && prev != next && mounted) {
+          _positionMsNotifier.value = 0;
+          _scrubProgressNotifier.value = null;
           setState(() {
             _lastValidStatus = null;
             _currentTrackId = null;
@@ -677,20 +708,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             _timedOut = false;
             _isLiked = false;
             _isDisliked = false;
-            _scrubProgress = null;
           });
           _startConnectionTimer();
-          _syncVolume();
-          _syncShuffle();
-          _syncRepeatMode();
+          Future.wait([
+            _syncVolume(),
+            _syncShuffle(),
+            _syncRepeatMode(),
+          ]);
         }
       },
     );
 
     final shouldShowError =
         _lastValidStatus == null && (_timedOut || _errorCount > 2);
-    final effectiveStatus =
-        shouldShowError ? null : (_lastValidStatus ?? statusAsync.valueOrNull);
+    final effectiveStatus = shouldShowError
+        ? null
+        : (_lastValidStatus ?? ref.read(statusStreamProvider).valueOrNull);
     final isPlaying = effectiveStatus?.state == PlaybackState.playing;
     final hasTrack = effectiveStatus != null &&
         (effectiveStatus.track.title.isNotEmpty ||
@@ -748,14 +781,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 _buildTopBar(
                   theme: theme,
                   isConnected: effectiveStatus != null,
-                  isScanning: discovery.isScanning,
+                  isScanning: isScanning,
                 ),
                 Expanded(
                   child: _buildBody(
                     effectiveStatus: effectiveStatus,
                     hasTrack: hasTrack,
                     shouldShowError: shouldShowError,
-                    discovery: discovery,
+                    isScanning: isScanning,
                     theme: theme,
                     l10n: l10n,
                   ),
@@ -774,7 +807,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     required bool isScanning,
   }) {
     final config = ref.watch(musicConfigProvider);
-    final sleepTimer = ref.watch(sleepTimerProvider);
 
     final statusDotColor = isConnected
         ? theme.successColor
@@ -839,48 +871,54 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     ),
                   ),
                 ),
-                if (sleepTimer.isActive) ...[
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const SettingsScreen(),
-                      ),
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.primaryColor.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: theme.primaryColor.withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.bedtime_rounded,
-                            size: 14,
-                            color: theme.primaryColor,
+                Consumer(
+                  builder: (context, ref, _) {
+                    final sleepTimer = ref.watch(sleepTimerProvider);
+                    if (!sleepTimer.isActive) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: GestureDetector(
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const SettingsScreen(),
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            _formatRemainingTimer(sleepTimer.remaining),
-                            style: theme.tabularStyle(
-                              fontSize: 11.5,
-                              color: theme.primaryColor,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.primaryColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: theme.primaryColor.withValues(alpha: 0.3),
                             ),
                           ),
-                        ],
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.bedtime_rounded,
+                                size: 14,
+                                color: theme.primaryColor,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                _formatRemainingTimer(sleepTimer.remaining),
+                                style: theme.tabularStyle(
+                                  fontSize: 11.5,
+                                  color: theme.primaryColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ],
+                    );
+                  },
+                ),
               ],
             ),
           ),
@@ -920,15 +958,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     required MediaStatus? effectiveStatus,
     required bool hasTrack,
     required bool shouldShowError,
-    required DiscoveryState discovery,
+    required bool isScanning,
     required ThemeConfig theme,
     required AppLocalizations l10n,
   }) {
     if (effectiveStatus == null && shouldShowError) {
-      return _buildErrorState(theme, l10n, discovery);
+      return _buildErrorState(theme, l10n, isScanning);
     }
     if (effectiveStatus == null) {
-      return _buildLoadingState(theme, l10n, discovery);
+      return _buildLoadingState(theme, l10n, isScanning);
     }
     if (!hasTrack) {
       return _buildIdleState(theme, l10n);
@@ -939,7 +977,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget _buildLoadingState(
     ThemeConfig theme,
     AppLocalizations l10n,
-    DiscoveryState discovery,
+    bool isScanning,
   ) {
     final config = ref.watch(musicConfigProvider);
     return Center(
@@ -958,7 +996,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ),
             const SizedBox(height: 20),
             Text(
-              discovery.isScanning ? l10n.scanningNetwork : l10n.connecting,
+              isScanning ? l10n.scanningNetwork : l10n.connecting,
               style: theme.displayStyle(fontSize: 18),
             ),
             const SizedBox(height: 6),
@@ -1050,7 +1088,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget _buildErrorState(
     ThemeConfig theme,
     AppLocalizations l10n,
-    DiscoveryState discovery,
+    bool isScanning,
   ) {
     final config = ref.watch(musicConfigProvider);
     return Center(
@@ -1072,27 +1110,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 width: 60,
                 height: 60,
                 decoration: BoxDecoration(
-                  color: (discovery.isScanning
-                          ? theme.primaryColor
-                          : theme.errorColor)
+                  color: (isScanning ? theme.primaryColor : theme.errorColor)
                       .withValues(alpha: 0.14),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  discovery.isScanning
-                      ? Icons.radar_rounded
-                      : Icons.wifi_off_rounded,
+                  isScanning ? Icons.radar_rounded : Icons.wifi_off_rounded,
                   size: 30,
-                  color: discovery.isScanning
-                      ? theme.primaryColor
-                      : theme.errorColor,
+                  color: isScanning ? theme.primaryColor : theme.errorColor,
                 ),
               ),
               const SizedBox(height: 18),
               Text(
-                discovery.isScanning
-                    ? l10n.scanningNetwork
-                    : l10n.connectionLost,
+                isScanning ? l10n.scanningNetwork : l10n.connectionLost,
                 style: theme.displayStyle(fontSize: 21),
                 textAlign: TextAlign.center,
               ),
@@ -1188,10 +1218,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final isShuffle = ref.watch(shuffleProvider);
     final repeatMode = ref.watch(repeatModeProvider);
 
-    final displayedElapsedSeconds = _scrubProgress != null
-        ? ((status.track.durationMs * _scrubProgress!) / 1000).round()
-        : status.elapsedSeconds;
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxArtByWidth = constraints.maxWidth - 48;
@@ -1240,6 +1266,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             ? Image.network(
                                 status.track.albumArtUrl!,
                                 key: ValueKey(status.track.albumArtUrl),
+                                cacheWidth: 720,
                                 fit: BoxFit.cover,
                                 width: artSize,
                                 height: artSize,
@@ -1334,45 +1361,83 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 ),
                 SizedBox(height: compact ? 10 : 16),
 
-                // Tactile waveform scrubber + tabular timecodes
-                WaveformProgressBar(
-                  progress: status.progress,
-                  isPlaying: isPlaying,
-                  activeColor: theme.primaryColor,
-                  inactiveColor:
-                      theme.textSecondaryColor.withValues(alpha: 0.22),
-                  height: compact ? 30 : 36,
-                  onDragProgressChanged: (pct) {
-                    setState(() => _scrubProgress = pct);
-                  },
-                  onSeek: (percentage) {
-                    final posMs = (status.track.durationMs * percentage).round();
-                    _runAction(
-                      () => ref.read(musicApiServiceProvider).seekTo(posMs),
+                // Tactile waveform scrubber + tabular timecodes (isolated from
+                // full-screen rebuilds so 1s ticks and 120Hz scrubs only repaint here)
+                ValueListenableBuilder<int>(
+                  valueListenable: _positionMsNotifier,
+                  builder: (context, livePosMs, _) {
+                    final durationMs = status.track.durationMs;
+                    final effectivePosMs =
+                        livePosMs > 0 || _lastValidStatus != null
+                            ? livePosMs
+                            : status.positionMs;
+                    final progress = durationMs <= 0
+                        ? 0.0
+                        : (effectivePosMs / durationMs).clamp(0.0, 1.0);
+                    final liveElapsedSeconds = (() {
+                      if (effectivePosMs <= 0) return 0;
+                      final elapsed = effectivePosMs ~/ 1000;
+                      final total = status.totalSeconds;
+                      if (total > 0 && elapsed > total) return total;
+                      return elapsed;
+                    })();
+
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        WaveformProgressBar(
+                          progress: progress,
+                          isPlaying: isPlaying,
+                          activeColor: theme.primaryColor,
+                          inactiveColor:
+                              theme.textSecondaryColor.withValues(alpha: 0.22),
+                          height: compact ? 30 : 36,
+                          onDragProgressChanged: (pct) {
+                            _scrubProgressNotifier.value = pct;
+                          },
+                          onSeek: (percentage) {
+                            final posMs = (durationMs * percentage).round();
+                            _positionMsNotifier.value = posMs;
+                            _runAction(
+                              () => ref
+                                  .read(musicApiServiceProvider)
+                                  .seekTo(posMs),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        ValueListenableBuilder<double?>(
+                          valueListenable: _scrubProgressNotifier,
+                          builder: (context, scrubPct, _) {
+                            final displayedSeconds = scrubPct != null
+                                ? ((durationMs * scrubPct) / 1000).round()
+                                : liveElapsedSeconds;
+                            return Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  _formatTime(displayedSeconds),
+                                  style: theme.tabularStyle(
+                                    fontSize: 12,
+                                    color: scrubPct != null
+                                        ? theme.primaryColor
+                                        : theme.textSecondaryColor,
+                                  ),
+                                ),
+                                Text(
+                                  _formatTime(status.totalSeconds),
+                                  style: theme.tabularStyle(
+                                    fontSize: 12,
+                                    color: theme.textSecondaryColor,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
                     );
                   },
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      _formatTime(displayedElapsedSeconds),
-                      style: theme.tabularStyle(
-                        fontSize: 12,
-                        color: _scrubProgress != null
-                            ? theme.primaryColor
-                            : theme.textSecondaryColor,
-                      ),
-                    ),
-                    Text(
-                      _formatTime(status.totalSeconds),
-                      style: theme.tabularStyle(
-                        fontSize: 12,
-                        color: theme.textSecondaryColor,
-                      ),
-                    ),
-                  ],
                 ),
                 SizedBox(height: compact ? 12 : 18),
 
@@ -1393,14 +1458,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     children: [
                       IconButton(
                         tooltip: l10n.shuffle,
-                        onPressed: () {
+                        onPressed: () async {
                           HapticFeedback.selectionClick();
                           ref.read(shuffleProvider.notifier).state = !isShuffle;
-                          _runAction(
+                          await _runAction(
                             () => ref
                                 .read(musicApiServiceProvider)
                                 .toggleShuffle(),
                           );
+                          await Future.delayed(
+                            const Duration(milliseconds: 300),
+                          );
+                          if (mounted) _syncShuffle();
                         },
                         icon: Icon(
                           Icons.shuffle_rounded,

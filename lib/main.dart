@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/services/settings_service.dart';
 import 'domain/entities/app_theme.dart';
@@ -14,13 +15,28 @@ import 'providers/music_providers.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
+  // Run orientation lock and SharedPreferences load in parallel so frame 1
+  // already has the user's real host/port, theme, and locale (zero flash and
+  // zero wasted connection attempts to the fallback default IP).
+  SharedPreferences? preloadedPrefs;
+  await Future.wait([
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+    ]),
+    () async {
+      try {
+        preloadedPrefs = await SharedPreferences.getInstance();
+      } catch (_) {}
+    }(),
   ]);
 
   runApp(
-    const ProviderScope(
-      child: MyApp(),
+    ProviderScope(
+      overrides: [
+        if (preloadedPrefs != null)
+          preloadedSharedPreferencesProvider.overrideWithValue(preloadedPrefs),
+      ],
+      child: const MyApp(),
     ),
   );
 }
@@ -36,7 +52,10 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void initState() {
     super.initState();
-    _loadPreferences();
+    // Only async-hydrate if prefs were not preloaded in main() (e.g. widget tests).
+    if (ref.read(preloadedSharedPreferencesProvider) == null) {
+      _loadPreferences();
+    }
   }
 
   Future<void> _loadPreferences() async {
@@ -62,33 +81,32 @@ class _MyAppState extends ConsumerState<MyApp> {
     final config = ThemeConfig(currentTheme);
     final isDark = currentTheme != AppTheme.light;
 
-    SystemChrome.setSystemUIOverlayStyle(
-      isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-    );
-
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'YT Music Control',
-      locale: currentLocale,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      supportedLocales: AppLocalizations.supportedLocales,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: config.primaryColor,
-          brightness: isDark ? Brightness.dark : Brightness.light,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'YT Music Control',
+        locale: currentLocale,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: config.primaryColor,
+            brightness: isDark ? Brightness.dark : Brightness.light,
+          ),
+          scaffoldBackgroundColor: config.backgroundGradient.first,
+          textTheme: GoogleFonts.interTextTheme(
+            isDark ? ThemeData.dark().textTheme : ThemeData.light().textTheme,
+          ),
+          useMaterial3: true,
         ),
-        scaffoldBackgroundColor: config.backgroundGradient.first,
-        textTheme: GoogleFonts.interTextTheme(
-          isDark ? ThemeData.dark().textTheme : ThemeData.light().textTheme,
-        ),
-        useMaterial3: true,
+        home: const HomeScreen(),
       ),
-      home: const HomeScreen(),
     );
   }
 }

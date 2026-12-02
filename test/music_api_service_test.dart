@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:controlapp/data/models/media_status_model.dart';
+import 'package:controlapp/data/parsers/ytm_parsers.dart';
 import 'package:controlapp/data/services/music_api_service.dart';
 import 'package:controlapp/domain/entities/media_status.dart';
 import 'package:controlapp/domain/entities/track.dart';
@@ -601,6 +602,9 @@ void main() {
       expect(ConnectionValidators.validateHost('192.168.1.48'), isNull);
       expect(ConnectionValidators.validateHost('my-pc.local'), isNull);
       expect(ConnectionValidators.validateHost('999.1.1.1'), isNotNull);
+      expect(ConnectionValidators.validateHost('1.2.3.4.5'), isNotNull);
+      expect(ConnectionValidators.validateHost('192.168'), isNotNull);
+      expect(ConnectionValidators.validateHost('foo..bar'), isNotNull);
       expect(ConnectionValidators.validateHost(''), isNotNull);
 
       expect(ConnectionValidators.validatePort('8877'), isNull);
@@ -610,6 +614,280 @@ void main() {
 
       expect(ConnectionValidators.validateAuthId('bahadir'), isNull);
       expect(ConnectionValidators.validateAuthId('ab'), isNotNull);
+    });
+
+    test('MediaStatus and MediaStatusModel handle edge/malformed payloads safely',
+        () {
+      const negativeStatus = MediaStatus(
+        track: Track(
+          title: 'Edge',
+          artist: 'Artist',
+          album: '',
+          durationMs: -100,
+        ),
+        state: PlaybackState.paused,
+        positionMs: -5000,
+      );
+      expect(negativeStatus.progress, 0.0);
+      expect(negativeStatus.elapsedSeconds, 0);
+      expect(negativeStatus.totalSeconds, 0);
+
+      final malformedSong = MediaStatusModel.fromJson({
+        'song': 'unexpected-string',
+        'title': 'Fallback Title',
+        'artist': 'Fallback Artist',
+        'songDuration': 120,
+        'elapsedSeconds': 15,
+        'isPaused': false,
+      });
+      expect(malformedSong.track.title, 'Fallback Title');
+      expect(malformedSong.positionMs, 15000);
+    });
+
+    test('parseSearchBodyAsync runs isolate for >8KB Innertube payloads and filters non-playable items',
+        () async {
+      // Build a realistic >10KB Innertube search payload with songs + artist card (no videoId)
+      final contents = <Map<String, dynamic>>[
+        // Non-playable artist item (no videoId) — must be filtered out
+        {
+          'musicResponsiveListItemRenderer': {
+            'flexColumns': [
+              {
+                'musicResponsiveListItemFlexColumnRenderer': {
+                  'text': {
+                    'runs': [
+                      {'text': 'Daft Punk'}
+                    ],
+                  },
+                },
+              },
+              {
+                'musicResponsiveListItemFlexColumnRenderer': {
+                  'text': {
+                    'runs': [
+                      {'text': 'Sanatçı • 20M abone'}
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+        // 30 playable songs (>10KB JSON so Isolate.run branch executes)
+        for (int i = 0; i < 30; i++)
+          {
+            'musicResponsiveListItemRenderer': {
+              'playlistItemData': {'videoId': 'vid_$i'},
+              'flexColumns': [
+                {
+                  'musicResponsiveListItemFlexColumnRenderer': {
+                    'text': {
+                      'runs': [
+                        {'text': 'Track Title $i'}
+                      ],
+                    },
+                  },
+                },
+                {
+                  'musicResponsiveListItemFlexColumnRenderer': {
+                    'text': {
+                      'runs': [
+                        {'text': 'Şarkı'},
+                        {'text': ' • '},
+                        {'text': 'Artist $i'},
+                        {'text': ' • '},
+                        {'text': '3:${(10 + i).toString().padLeft(2, '0')}'},
+                      ],
+                    },
+                  },
+                },
+              ],
+              'thumbnail': {
+                'musicThumbnailRenderer': {
+                  'thumbnail': {
+                    'thumbnails': [
+                      {'url': 'https://img.example/$i.jpg'},
+                    ],
+                  },
+                },
+              },
+            },
+          },
+      ];
+
+      final rawJson = jsonEncode({
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'selected': true,
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicShelfRenderer': {'contents': contents},
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      });
+      expect(rawJson.length, greaterThan(8192));
+
+      final items = await parseSearchBodyAsync(rawJson);
+      expect(items, hasLength(30));
+      expect(items.first.videoId, 'vid_0');
+      expect(items.first.title, 'Track Title 0');
+      expect(items.first.artist, 'Artist 0');
+      expect(items.first.duration, '3:10');
+      expect(items.first.thumbnail, 'https://img.example/0.jpg');
+    });
+
+    test('parseQueueBodyAsync extracts standard and wrapped queue items preserving index',
+        () async {
+      final rawJson = jsonEncode({
+        'items': [
+          {
+            'playlistPanelVideoRenderer': {
+              'videoId': 'v0',
+              'selected': false,
+              'title': {
+                'runs': [
+                  {'text': 'First Track'}
+                ],
+              },
+              'longBylineText': {
+                'runs': [
+                  {'text': 'Artist One'},
+                  {'text': ' • '},
+                  {'text': 'Album One'},
+                ],
+              },
+              'lengthText': {
+                'runs': [
+                  {'text': '3:20'}
+                ],
+              },
+            },
+          },
+          {
+            'playlistPanelVideoWrapperRenderer': {
+              'primaryRenderer': {
+                'playlistPanelVideoRenderer': {
+                  'videoId': 'v1',
+                  'selected': true,
+                  'title': {
+                    'runs': [
+                      {'text': 'Wrapped Active Track'}
+                    ],
+                  },
+                  'longBylineText': {
+                    'runs': [
+                      {'text': 'Artist Two'},
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+      });
+
+      final items = await parseQueueBodyAsync(rawJson);
+      expect(items, hasLength(2));
+      expect(items[0].queueIndex, 0);
+      expect(items[0].title, 'First Track');
+      expect(items[0].artist, 'Artist One');
+      expect(items[0].duration, '3:20');
+      expect(items[0].isSelected, isFalse);
+
+      expect(items[1].queueIndex, 1);
+      expect(items[1].videoId, 'v1');
+      expect(items[1].title, 'Wrapped Active Track');
+      expect(items[1].artist, 'Artist Two');
+      expect(items[1].isSelected, isTrue);
+    });
+
+    test('parseSearchResponseMap inherits artist header for songs inside artist card shelf',
+        () {
+      final items = parseSearchResponseMap({
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'selected': true,
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicCardShelfRenderer': {
+                            'title': {
+                              'runs': [
+                                {
+                                  'text': 'Daft Punk',
+                                  'navigationEndpoint': {
+                                    'browseEndpoint': {
+                                      'browseEndpointContextSupportedConfigs': {
+                                        'browseEndpointContextMusicConfig': {
+                                          'pageType': 'MUSIC_PAGE_TYPE_ARTIST',
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              ],
+                            },
+                            'contents': [
+                              {
+                                'musicResponsiveListItemRenderer': {
+                                  'playlistItemData': {'videoId': 'atw-id'},
+                                  'flexColumns': [
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer': {
+                                        'text': {
+                                          'runs': [
+                                            {'text': 'Around the World'}
+                                          ],
+                                        },
+                                      },
+                                    },
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer': {
+                                        'text': {
+                                          'runs': [
+                                            {'text': 'Şarkı'},
+                                            {'text': ' • '},
+                                            {'text': '4:02'},
+                                          ],
+                                        },
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      });
+
+      expect(items, hasLength(1));
+      expect(items.first.title, 'Around the World');
+      expect(items.first.artist, 'Daft Punk');
+      expect(items.first.duration, '4:02');
     });
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:controlapp/data/models/media_status_model.dart';
 import 'package:controlapp/data/models/track_model.dart';
 import 'package:controlapp/domain/entities/discovered_server.dart';
@@ -26,6 +28,7 @@ class _FakeDiscoveryNotifier extends DiscoveryNotifier {
     List<int> extraPorts = const [],
     bool autoConnectIfSingle = false,
     bool markAutoAttempted = false,
+    bool stopOnFirstFound = false,
   }) async {
     return state.servers;
   }
@@ -166,5 +169,71 @@ void main() {
 
     expect(find.text('192.168.1.99'), findsOneWidget);
     expect(find.text('8877'), findsOneWidget);
+  });
+
+  testWidgets(
+      'HomeScreen updates elapsed time live on 1s ticks and uses preloaded prefs on frame 1',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({
+      'connection_host': '192.168.1.97',
+      'connection_port': 26538,
+      'connection_auth_id': 'bahadir',
+    });
+    final preloaded = await SharedPreferences.getInstance();
+
+    final controller = StreamController<MediaStatusModel>();
+    addTearDown(controller.close);
+
+    await tester.pumpWidget(
+      _wrapWithApp(
+        home: const HomeScreen(),
+        overrides: [
+          preloadedSharedPreferencesProvider.overrideWithValue(preloaded),
+          statusStreamProvider.overrideWith((ref) => controller.stream),
+          discoveryProvider.overrideWith(
+            (ref) => _FakeDiscoveryNotifier(ref, const DiscoveryState()),
+          ),
+        ],
+      ),
+    );
+
+    // Frame 1 immediately shows preloaded host in both top bar and loading view
+    // (never the fallback default 192.168.1.48)
+    expect(find.text('192.168.1.97:26538'), findsNWidgets(2));
+    expect(find.text('192.168.1.48:26538'), findsNothing);
+
+    const track = TrackModel(
+      title: 'Victory Lap',
+      artist: 'Fred again..',
+      album: 'USB',
+      durationMs: 131000,
+      videoId: 'nt6aMDN42lo',
+    );
+    controller.add(
+      const MediaStatusModel(
+        track: track,
+        state: PlaybackState.playing,
+        positionMs: 65000,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('Victory Lap'), findsOneWidget);
+    expect(find.text('1:05'), findsOneWidget);
+    expect(find.text('2:11'), findsOneWidget);
+
+    // Emit position-only ticks — handled via ValueNotifier without full rebuild
+    controller.add(
+      const MediaStatusModel(
+        track: track,
+        state: PlaybackState.playing,
+        positionMs: 70000,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('1:10'), findsOneWidget);
+    expect(find.text('1:05'), findsNothing);
   });
 }

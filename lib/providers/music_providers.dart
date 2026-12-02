@@ -13,12 +13,22 @@ import '../domain/entities/app_theme.dart';
 import '../domain/entities/connection_config.dart';
 import '../domain/entities/discovered_server.dart';
 
-// Locale provider
-final localeProvider = StateProvider<Locale?>((ref) => null);
+// Preloaded SharedPreferences injected from main() for zero-flash cold start
+final preloadedSharedPreferencesProvider = Provider<SharedPreferences?>((ref) {
+  return null;
+});
 
-// SharedPreferences provider (async initialization)
+// Locale provider (synchronously initialized from preloaded prefs when available)
+final localeProvider = StateProvider<Locale?>((ref) {
+  final preloaded = ref.read(preloadedSharedPreferencesProvider);
+  return preloaded != null ? SettingsService(preloaded).loadLocale() : null;
+});
+
+// SharedPreferences provider (instant when preloaded, async fallback in tests)
 final sharedPreferencesProvider =
     FutureProvider<SharedPreferences>((ref) async {
+  final preloaded = ref.watch(preloadedSharedPreferencesProvider);
+  if (preloaded != null) return preloaded;
   return await SharedPreferences.getInstance();
 });
 
@@ -32,26 +42,34 @@ final settingsServiceProvider = Provider<SettingsService>((ref) {
   );
 });
 
-// Theme provider (default to dark studio theme, updated once SharedPreferences loads)
+// Theme provider (synchronously initialized from preloaded prefs when available)
 final themeProvider = StateProvider<AppTheme>((ref) {
-  return AppTheme.dark;
+  final preloaded = ref.read(preloadedSharedPreferencesProvider);
+  return preloaded != null
+      ? SettingsService(preloaded).loadTheme()
+      : AppTheme.dark;
 });
 
 // Persisted config provider (loads from SharedPreferences)
 final persistedConfigProvider = FutureProvider<ConnectionConfig>((ref) async {
   final prefs = await ref.watch(sharedPreferencesProvider.future);
-  return SettingsService(prefs).loadConfig();
+  return SettingsService(prefs).loadConfigSync();
 });
 
 // Runtime mutable config provider (for live updates)
 final runtimeConfigProvider = StateProvider<ConnectionConfig?>((ref) => null);
 
-// Configuration provider (can be updated dynamically)
+// Configuration provider (synchronously resolves preloaded prefs on frame 1)
 final musicConfigProvider =
     Provider<({String host, int port, String authId})>((ref) {
   final runtimeConfig = ref.watch(runtimeConfigProvider);
   if (runtimeConfig != null) {
     return runtimeConfig.toRecord();
+  }
+
+  final preloaded = ref.watch(preloadedSharedPreferencesProvider);
+  if (preloaded != null) {
+    return SettingsService(preloaded).loadConfigSync().toRecord();
   }
 
   final persistedAsync = ref.watch(persistedConfigProvider);
@@ -183,6 +201,7 @@ class DiscoveryNotifier extends StateNotifier<DiscoveryState> {
     List<int> extraPorts = const [],
     bool autoConnectIfSingle = false,
     bool markAutoAttempted = false,
+    bool stopOnFirstFound = false,
   }) async {
     if (state.isScanning) {
       return state.servers;
@@ -214,6 +233,7 @@ class DiscoveryNotifier extends StateNotifier<DiscoveryState> {
         preferredPort: effectivePort,
         authId: effectiveAuthId,
         extraPorts: extraPorts,
+        stopOnFirstFound: stopOnFirstFound,
         cancelToken: token,
         onProgress: (progress) {
           if (!mounted || token.isCancelled) return;
@@ -261,11 +281,13 @@ class DiscoveryNotifier extends StateNotifier<DiscoveryState> {
   }
 
   /// Triggered automatically when the app cannot reach the configured server.
+  /// Stops scanning immediately on first found server for sub-second recovery.
   Future<void> triggerAutoDiscoveryIfNeeded() async {
     if (state.autoAttempted || state.isScanning) return;
     await startScan(
       autoConnectIfSingle: true,
       markAutoAttempted: true,
+      stopOnFirstFound: true,
     );
   }
 
@@ -289,6 +311,7 @@ class DiscoveryNotifier extends StateNotifier<DiscoveryState> {
     DiscoveredServer server, {
     String? authIdOverride,
   }) async {
+    cancelScan();
     final current = _ref.read(musicConfigProvider);
     final updated = ConnectionConfig(
       host: server.host,
