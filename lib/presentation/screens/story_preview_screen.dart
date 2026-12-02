@@ -1,12 +1,11 @@
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'dart:typed_data';
 
+import 'package:controlapp/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:controlapp/l10n/app_localizations.dart';
 
 import '../../domain/entities/track.dart';
 import '../utils/theme_config.dart';
@@ -29,16 +28,21 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
   final GlobalKey _repaintBoundaryKey = GlobalKey();
   bool _isSharing = false;
 
-  Future<void> _shareStory() async {
+  Future<void> _shareStory(AppLocalizations l10n) async {
     if (_isSharing) return;
     setState(() => _isSharing = true);
 
     try {
-      final boundary = _repaintBoundaryKey.currentContext!.findRenderObject()
-          as RenderRepaintBoundary;
-      final image = await boundary.toImage(pixelRatio: 3.0);
+      final renderObj = _repaintBoundaryKey.currentContext?.findRenderObject();
+      if (renderObj is! RenderRepaintBoundary) {
+        throw StateError('Story preview is not ready');
+      }
+      final image = await renderObj.toImage(pixelRatio: 3.0);
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      final Uint8List pngBytes = byteData!.buffer.asUint8List();
+      if (byteData == null) {
+        throw StateError('Failed to encode story PNG');
+      }
+      final pngBytes = byteData.buffer.asUint8List();
 
       final directory = await getTemporaryDirectory();
       final filePath =
@@ -48,15 +52,15 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
 
       await Share.shareXFiles(
         [XFile(filePath)],
-        text:
-            '${widget.track.title} - ${widget.track.artist}',
+        text: '${widget.track.title} - ${widget.track.artist}',
       );
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to share: $e'),
-            backgroundColor: widget.theme.errorColor,
+          widget.theme.buildSnackBar(
+            message: l10n.failedToShare,
+            icon: Icons.error_outline_rounded,
+            isError: true,
           ),
         );
       }
@@ -73,52 +77,54 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
     final theme = widget.theme;
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xFF0A0A0E),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: Icon(Icons.arrow_back, color: theme.textPrimaryColor),
+          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
           l10n.storyPreview,
-          style: TextStyle(
-            color: theme.textPrimaryColor,
-            fontWeight: FontWeight.bold,
-          ),
+          style: theme.displayStyle(fontSize: 18, color: Colors.white),
         ),
         centerTitle: true,
         actions: [
-          _isSharing
-              ? Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor:
-                          AlwaysStoppedAnimation(theme.primaryColor),
-                    ),
-                  ),
-                )
-              : TextButton.icon(
-                  onPressed: _shareStory,
-                  icon: Icon(Icons.share, color: theme.primaryColor, size: 20),
-                  label: Text(
-                    l10n.share,
-                    style: TextStyle(
-                      color: theme.primaryColor,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+          if (_isSharing)
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation(theme.primaryColor),
                 ),
+              ),
+            )
+          else
+            TextButton.icon(
+              onPressed: () => _shareStory(l10n),
+              icon: Icon(
+                Icons.ios_share_rounded,
+                color: theme.primaryColor,
+                size: 18,
+              ),
+              label: Text(
+                l10n.share,
+                style: theme.bodyStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: theme.primaryColor,
+                ),
+              ),
+            ),
         ],
       ),
       body: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
           child: AspectRatio(
             aspectRatio: 9 / 16,
             child: RepaintBoundary(
@@ -137,76 +143,47 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Blurred album art background
           if (widget.track.albumArtUrl != null)
             ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
+              imageFilter: ui.ImageFilter.blur(sigmaX: 55, sigmaY: 55),
               child: Image.network(
                 widget.track.albumArtUrl!,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: theme.backgroundGradient,
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                ),
+                errorBuilder: (_, __, ___) => _fallbackBg(theme),
               ),
             )
           else
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: theme.backgroundGradient,
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-            ),
-
-          // Dark overlay gradient
-          Container(
+            _fallbackBg(theme),
+          DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Colors.black.withValues(alpha: 0.5),
-                  Colors.black.withValues(alpha: 0.7),
-                  Colors.black.withValues(alpha: 0.8),
-                  Colors.black.withValues(alpha: 0.6),
+                  Colors.black.withValues(alpha: 0.45),
+                  Colors.black.withValues(alpha: 0.72),
+                  Colors.black.withValues(alpha: 0.88),
                 ],
-                stops: const [0.0, 0.3, 0.7, 1.0],
+                stops: const [0.0, 0.55, 1.0],
               ),
             ),
           ),
-
-          // Content
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 28),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 const Spacer(flex: 3),
-
-                // Album art
                 Container(
-                  width: 200,
-                  height: 200,
+                  width: 196,
+                  height: 196,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(20),
                     boxShadow: [
                       BoxShadow(
-                        color: theme.primaryColor.withValues(alpha: 0.3),
-                        blurRadius: 40,
-                        spreadRadius: 8,
-                      ),
-                      BoxShadow(
                         color: Colors.black.withValues(alpha: 0.5),
-                        blurRadius: 30,
-                        spreadRadius: 5,
+                        blurRadius: 32,
+                        offset: const Offset(0, 14),
                       ),
                     ],
                   ),
@@ -216,37 +193,17 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
                         ? Image.network(
                             widget.track.albumArtUrl!,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              color: theme.cardColor,
-                              child: Icon(
-                                Icons.music_note_rounded,
-                                size: 80,
-                                color: theme.primaryColor
-                                    .withValues(alpha: 0.5),
-                              ),
-                            ),
+                            errorBuilder: (_, __, ___) => _artFallback(theme),
                           )
-                        : Container(
-                            color: theme.cardColor,
-                            child: Icon(
-                              Icons.music_note_rounded,
-                              size: 80,
-                              color:
-                                  theme.primaryColor.withValues(alpha: 0.5),
-                            ),
-                          ),
+                        : _artFallback(theme),
                   ),
                 ),
-
-                const SizedBox(height: 32),
-
-                // Song title
+                const SizedBox(height: 28),
                 if (widget.track.title.isNotEmpty)
                   Text(
                     widget.track.title,
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
+                    style: theme.displayStyle(
+                      fontSize: 23,
                       color: Colors.white,
                       height: 1.2,
                     ),
@@ -254,65 +211,78 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-
-                const SizedBox(height: 12),
-
-                // Artist name
+                const SizedBox(height: 8),
                 if (widget.track.artist.isNotEmpty)
                   Text(
                     widget.track.artist,
-                    style: TextStyle(
-                      fontSize: 18,
+                    style: theme.bodyStyle(
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w500,
-                      color: theme.primaryColor,
-                      height: 1.2,
+                      color: Colors.white.withValues(alpha: 0.78),
                     ),
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-
                 const Spacer(flex: 2),
-
-                // YouTube Music branding
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.1),
+                    color: Colors.white.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.15),
-                      width: 1,
+                      color: Colors.white.withValues(alpha: 0.14),
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        Icons.music_note,
+                        Icons.music_note_rounded,
                         color: theme.primaryColor,
-                        size: 18,
+                        size: 16,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Text(
                         'YouTube Music',
-                        style: TextStyle(
-                          fontSize: 14,
+                        style: theme.bodyStyle(
+                          fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: Colors.white.withValues(alpha: 0.8),
-                          letterSpacing: 0.5,
+                          color: Colors.white.withValues(alpha: 0.88),
                         ),
                       ),
                     ],
                   ),
                 ),
-
-                const Spacer(flex: 1),
+                const Spacer(),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _fallbackBg(ThemeConfig theme) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: theme.backgroundGradient,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+    );
+  }
+
+  Widget _artFallback(ThemeConfig theme) {
+    return Container(
+      color: const Color(0xFF1A1A22),
+      child: Icon(
+        Icons.music_note_rounded,
+        size: 72,
+        color: theme.primaryColor.withValues(alpha: 0.55),
       ),
     );
   }

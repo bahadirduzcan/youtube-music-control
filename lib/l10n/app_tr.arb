@@ -1,27 +1,27 @@
 {
   "@@locale": "tr",
   "nowPlaying": "Şimdi Çalıyor",
-  "connectionLost": "Bağlantı Kesildi",
-  "checkConnection": "WiFi ve API sunucusunu kontrol edin",
-  "reconnect": "YENİDEN BAĞLAN",
+  "connectionLost": "Sunucuya Ulaşılamıyor",
+  "checkConnection": "Bilgisayarındaki Pear Desktop sunucusunun açık ve aynı Wi-Fi ağında olduğundan emin ol",
+  "reconnect": "Yeniden Bağlan",
   "connecting": "Bağlanıyor...",
   "settings": "Ayarlar",
-  "volume": "Ses",
+  "volume": "Ses Seviyesi",
   "queue": "Sıra",
-  "queueEmpty": "Sıra boş",
+  "queueEmpty": "Çalma sırası boş",
   "queueError": "Sıra yüklenemedi",
   "retry": "Tekrar Dene",
   "sleepTimer": "Uyku Zamanlayıcısı",
-  "sleepTimerActive": "Müzik otomatik olarak duracak",
+  "sleepTimerActive": "Süre dolunca müzik otomatik duracak",
   "cancelTimer": "Zamanlayıcıyı İptal Et",
   "minutes": "Dakika",
   "start": "Başlat",
-  "saveSettings": "AYARLARI KAYDET",
-  "settingsSaved": "Ayarlar başarıyla kaydedildi",
+  "saveSettings": "Kaydet ve Bağlan",
+  "settingsSaved": "Bağlantı ayarları kaydedildi",
   "host": "Sunucu / IP Adresi",
   "port": "Port",
   "authId": "Auth ID",
-  "theme": "Tema",
+  "theme": "Görünüm",
   "themeLight": "Açık",
   "themeDark": "Koyu",
   "themeCosmic": "Kozmik",
@@ -29,27 +29,73 @@
   "english": "English",
   "turkish": "Türkçe",
   "search": "Ara",
-  "searchHint": "Şarkı ara...",
+  "searchHint": "Şarkı veya sanatçı ara...",
   "searchEmpty": "Sonuç bulunamadı",
   "addToQueue": "Sıraya ekle",
   "addedToQueue": "Sıraya eklendi",
   "share": "Paylaş",
-  "shareText": "{title} - {artist} dinliyorum 🎵",
+  "shareText": "{title} - {artist} dinliyorum",
   "@shareText": {
     "placeholders": {
       "title": {"type": "String"},
       "artist": {"type": "String"}
     }
   },
-  "shareStory": "Story Olarak Paylaş",
-  "storyPreview": "Story Önizleme",
-  "infoTip": "Bilgisayarınızda YouTube Music Control sunucusunun çalıştığından emin olun.",
+  "shareStory": "Hikaye Kartı Paylaş",
+  "storyPreview": "Hikaye Önizleme",
+  "infoTip": "Aynı Wi-Fi ağındaki Pear Desktop sunucularını otomatik bulabilir veya IP/port bilgisini elle girebilirsin.",
   "listeningOn": "Dinleniyor",
   "invalidPort": "Geçersiz port numarası",
-  "enterValidHost": "Geçerli bir IP adresi veya hostname girin",
-  "enterValidPort": "Geçerli bir port girin (1-65535)",
-  "enterAuthId": "Auth ID girin",
+  "enterValidHost": "Geçerli bir IP adresi veya sunucu adı girin",
+  "enterValidPort": "Port 1 ile 65535 arasında olmalıdır",
+  "enterAuthId": "Auth ID en az 3 karakter olmalıdır",
   "rawData": "Ham Veri",
-  "upNext": "Sıradaki",
-  "playing": "Çalınıyor"
+  "upNext": "Sıradakiler",
+  "playing": "Çalınıyor",
+  "connectionSection": "Bağlantı",
+  "scanNetwork": "Ağda Sunucu Bul",
+  "scanningNetwork": "Yerel ağ taranıyor...",
+  "stopScan": "Taramayı Durdur",
+  "serversFound": "{count} sunucu bulundu",
+  "@serversFound": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "noServersFound": "Ağda açık Pear Desktop sunucusu bulunamadı",
+  "tapToConnect": "Bağlan",
+  "connected": "Bağlı",
+  "connectedTo": "{address} adresine bağlanıldı",
+  "@connectedTo": {
+    "placeholders": {
+      "address": {"type": "String"}
+    }
+  },
+  "autoDiscovered": "Sunucu otomatik bulundu: {address}",
+  "@autoDiscovered": {
+    "placeholders": {
+      "address": {"type": "String"}
+    }
+  },
+  "testConnection": "Bağlantıyı Test Et",
+  "testingConnection": "Test ediliyor...",
+  "connectionSuccess": "Bağlantı başarılı ({ms} ms)",
+  "@connectionSuccess": {
+    "placeholders": {
+      "ms": {"type": "int"}
+    }
+  },
+  "connectionFailed": "Bağlantı başarısız",
+  "authRequired": "Auth gerekli",
+  "ready": "Hazır",
+  "mute": "Sessize Al",
+  "unmute": "Sesi Aç",
+  "shuffle": "Karıştır",
+  "failedToPlaySong": "Şarkı başlatılamadı",
+  "failedToShare": "Paylaşım başarısız oldu",
+  "idleTitle": "Çalan şarkı yok",
+  "idleSubtitle": "YouTube Music üzerinden bir şarkı başlat veya buradan ara",
+  "networkScannerTitle": "Ağdaki Sunucular",
+  "networkScannerSubtitle": "Aynı Wi-Fi ağındaki Pear Desktop portlarını (8877, 26538 vb.) tarar",
+  "customPortHint": "Farklı port taramak için üstteki Port alanına yazabilirsin"
 }

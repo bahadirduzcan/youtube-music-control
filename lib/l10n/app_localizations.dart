@@ -107,19 +107,19 @@ abstract class AppLocalizations {
   /// No description provided for @connectionLost.
   ///
   /// In en, this message translates to:
-  /// **'Connection Lost'**
+  /// **'Server Unreachable'**
   String get connectionLost;
 
   /// No description provided for @checkConnection.
   ///
   /// In en, this message translates to:
-  /// **'Check WiFi and API server'**
+  /// **'Make sure Pear Desktop is running on your computer and both devices share the same Wi-Fi'**
   String get checkConnection;
 
   /// No description provided for @reconnect.
   ///
   /// In en, this message translates to:
-  /// **'RECONNECT'**
+  /// **'Reconnect'**
   String get reconnect;
 
   /// No description provided for @connecting.
@@ -173,7 +173,7 @@ abstract class AppLocalizations {
   /// No description provided for @sleepTimerActive.
   ///
   /// In en, this message translates to:
-  /// **'Music will pause automatically'**
+  /// **'Playback will pause when timer ends'**
   String get sleepTimerActive;
 
   /// No description provided for @cancelTimer.
@@ -197,13 +197,13 @@ abstract class AppLocalizations {
   /// No description provided for @saveSettings.
   ///
   /// In en, this message translates to:
-  /// **'SAVE SETTINGS'**
+  /// **'Save & Connect'**
   String get saveSettings;
 
   /// No description provided for @settingsSaved.
   ///
   /// In en, this message translates to:
-  /// **'Settings saved successfully'**
+  /// **'Connection settings saved'**
   String get settingsSaved;
 
   /// No description provided for @host.
@@ -227,7 +227,7 @@ abstract class AppLocalizations {
   /// No description provided for @theme.
   ///
   /// In en, this message translates to:
-  /// **'Theme'**
+  /// **'Appearance'**
   String get theme;
 
   /// No description provided for @themeLight.
@@ -275,7 +275,7 @@ abstract class AppLocalizations {
   /// No description provided for @searchHint.
   ///
   /// In en, this message translates to:
-  /// **'Search for songs...'**
+  /// **'Search songs or artists...'**
   String get searchHint;
 
   /// No description provided for @searchEmpty.
@@ -305,13 +305,13 @@ abstract class AppLocalizations {
   /// No description provided for @shareText.
   ///
   /// In en, this message translates to:
-  /// **'Listening to {title} by {artist} 🎵'**
+  /// **'Listening to {title} by {artist}'**
   String shareText(String title, String artist);
 
   /// No description provided for @shareStory.
   ///
   /// In en, this message translates to:
-  /// **'Share as Story'**
+  /// **'Share Story Card'**
   String get shareStory;
 
   /// No description provided for @storyPreview.
@@ -323,7 +323,7 @@ abstract class AppLocalizations {
   /// No description provided for @infoTip.
   ///
   /// In en, this message translates to:
-  /// **'Make sure YouTube Music Control server is running on your computer.'**
+  /// **'Auto-discover Pear Desktop servers on your Wi-Fi network, or enter host and port manually.'**
   String get infoTip;
 
   /// No description provided for @listeningOn.
@@ -347,13 +347,13 @@ abstract class AppLocalizations {
   /// No description provided for @enterValidPort.
   ///
   /// In en, this message translates to:
-  /// **'Enter a valid port (1-65535)'**
+  /// **'Port must be between 1 and 65535'**
   String get enterValidPort;
 
   /// No description provided for @enterAuthId.
   ///
   /// In en, this message translates to:
-  /// **'Enter Auth ID'**
+  /// **'Auth ID must be at least 3 characters'**
   String get enterAuthId;
 
   /// No description provided for @rawData.
@@ -373,6 +373,162 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Playing'**
   String get playing;
+
+  /// No description provided for @connectionSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection'**
+  String get connectionSection;
+
+  /// No description provided for @scanNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan Network'**
+  String get scanNetwork;
+
+  /// No description provided for @scanningNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning local network...'**
+  String get scanningNetwork;
+
+  /// No description provided for @stopScan.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop Scan'**
+  String get stopScan;
+
+  /// No description provided for @serversFound.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} server(s) found'**
+  String serversFound(int count);
+
+  /// No description provided for @noServersFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No Pear Desktop server found on this network'**
+  String get noServersFound;
+
+  /// No description provided for @tapToConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get tapToConnect;
+
+  /// No description provided for @connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get connected;
+
+  /// No description provided for @connectedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected to {address}'**
+  String connectedTo(String address);
+
+  /// No description provided for @autoDiscovered.
+  ///
+  /// In en, this message translates to:
+  /// **'Server auto-discovered: {address}'**
+  String autoDiscovered(String address);
+
+  /// No description provided for @testConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Test Connection'**
+  String get testConnection;
+
+  /// No description provided for @testingConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Testing...'**
+  String get testingConnection;
+
+  /// No description provided for @connectionSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected ({ms} ms)'**
+  String connectionSuccess(int ms);
+
+  /// No description provided for @connectionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection failed'**
+  String get connectionFailed;
+
+  /// No description provided for @authRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Auth required'**
+  String get authRequired;
+
+  /// No description provided for @ready.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready'**
+  String get ready;
+
+  /// No description provided for @mute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get mute;
+
+  /// No description provided for @unmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get unmute;
+
+  /// No description provided for @shuffle.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle'**
+  String get shuffle;
+
+  /// No description provided for @failedToPlaySong.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to play song'**
+  String get failedToPlaySong;
+
+  /// No description provided for @failedToShare.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to share'**
+  String get failedToShare;
+
+  /// No description provided for @idleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing playing'**
+  String get idleTitle;
+
+  /// No description provided for @idleSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a track in YouTube Music or search from here'**
+  String get idleSubtitle;
+
+  /// No description provided for @networkScannerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Servers on Network'**
+  String get networkScannerTitle;
+
+  /// No description provided for @networkScannerSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scans your Wi-Fi for Pear Desktop ports (8877, 26538, etc.)'**
+  String get networkScannerSubtitle;
+
+  /// No description provided for @customPortHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter any custom port above to include it in the scan'**
+  String get customPortHint;
 }
 
 class _AppLocalizationsDelegate

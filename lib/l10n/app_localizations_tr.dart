@@ -12,13 +12,14 @@ class AppLocalizationsTr extends AppLocalizations {
   String get nowPlaying => 'Şimdi Çalıyor';
 
   @override
-  String get connectionLost => 'Bağlantı Kesildi';
+  String get connectionLost => 'Sunucuya Ulaşılamıyor';
 
   @override
-  String get checkConnection => 'WiFi ve API sunucusunu kontrol edin';
+  String get checkConnection =>
+      'Bilgisayarındaki Pear Desktop sunucusunun açık ve aynı Wi-Fi ağında olduğundan emin ol';
 
   @override
-  String get reconnect => 'YENİDEN BAĞLAN';
+  String get reconnect => 'Yeniden Bağlan';
 
   @override
   String get connecting => 'Bağlanıyor...';
@@ -27,13 +28,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get settings => 'Ayarlar';
 
   @override
-  String get volume => 'Ses';
+  String get volume => 'Ses Seviyesi';
 
   @override
   String get queue => 'Sıra';
 
   @override
-  String get queueEmpty => 'Sıra boş';
+  String get queueEmpty => 'Çalma sırası boş';
 
   @override
   String get queueError => 'Sıra yüklenemedi';
@@ -45,7 +46,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get sleepTimer => 'Uyku Zamanlayıcısı';
 
   @override
-  String get sleepTimerActive => 'Müzik otomatik olarak duracak';
+  String get sleepTimerActive => 'Süre dolunca müzik otomatik duracak';
 
   @override
   String get cancelTimer => 'Zamanlayıcıyı İptal Et';
@@ -57,10 +58,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get start => 'Başlat';
 
   @override
-  String get saveSettings => 'AYARLARI KAYDET';
+  String get saveSettings => 'Kaydet ve Bağlan';
 
   @override
-  String get settingsSaved => 'Ayarlar başarıyla kaydedildi';
+  String get settingsSaved => 'Bağlantı ayarları kaydedildi';
 
   @override
   String get host => 'Sunucu / IP Adresi';
@@ -72,7 +73,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get authId => 'Auth ID';
 
   @override
-  String get theme => 'Tema';
+  String get theme => 'Görünüm';
 
   @override
   String get themeLight => 'Açık';
@@ -96,7 +97,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get search => 'Ara';
 
   @override
-  String get searchHint => 'Şarkı ara...';
+  String get searchHint => 'Şarkı veya sanatçı ara...';
 
   @override
   String get searchEmpty => 'Sonuç bulunamadı';
@@ -112,18 +113,18 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String shareText(String title, String artist) {
-    return '$title - $artist dinliyorum 🎵';
+    return '$title - $artist dinliyorum';
   }
 
   @override
-  String get shareStory => 'Story Olarak Paylaş';
+  String get shareStory => 'Hikaye Kartı Paylaş';
 
   @override
-  String get storyPreview => 'Story Önizleme';
+  String get storyPreview => 'Hikaye Önizleme';
 
   @override
   String get infoTip =>
-      'Bilgisayarınızda YouTube Music Control sunucusunun çalıştığından emin olun.';
+      'Aynı Wi-Fi ağındaki Pear Desktop sunucularını otomatik bulabilir veya IP/port bilgisini elle girebilirsin.';
 
   @override
   String get listeningOn => 'Dinleniyor';
@@ -132,20 +133,109 @@ class AppLocalizationsTr extends AppLocalizations {
   String get invalidPort => 'Geçersiz port numarası';
 
   @override
-  String get enterValidHost => 'Geçerli bir IP adresi veya hostname girin';
+  String get enterValidHost => 'Geçerli bir IP adresi veya sunucu adı girin';
 
   @override
-  String get enterValidPort => 'Geçerli bir port girin (1-65535)';
+  String get enterValidPort => 'Port 1 ile 65535 arasında olmalıdır';
 
   @override
-  String get enterAuthId => 'Auth ID girin';
+  String get enterAuthId => 'Auth ID en az 3 karakter olmalıdır';
 
   @override
   String get rawData => 'Ham Veri';
 
   @override
-  String get upNext => 'Sıradaki';
+  String get upNext => 'Sıradakiler';
 
   @override
   String get playing => 'Çalınıyor';
+
+  @override
+  String get connectionSection => 'Bağlantı';
+
+  @override
+  String get scanNetwork => 'Ağda Sunucu Bul';
+
+  @override
+  String get scanningNetwork => 'Yerel ağ taranıyor...';
+
+  @override
+  String get stopScan => 'Taramayı Durdur';
+
+  @override
+  String serversFound(int count) {
+    return '$count sunucu bulundu';
+  }
+
+  @override
+  String get noServersFound => 'Ağda açık Pear Desktop sunucusu bulunamadı';
+
+  @override
+  String get tapToConnect => 'Bağlan';
+
+  @override
+  String get connected => 'Bağlı';
+
+  @override
+  String connectedTo(String address) {
+    return '$address adresine bağlanıldı';
+  }
+
+  @override
+  String autoDiscovered(String address) {
+    return 'Sunucu otomatik bulundu: $address';
+  }
+
+  @override
+  String get testConnection => 'Bağlantıyı Test Et';
+
+  @override
+  String get testingConnection => 'Test ediliyor...';
+
+  @override
+  String connectionSuccess(int ms) {
+    return 'Bağlantı başarılı ($ms ms)';
+  }
+
+  @override
+  String get connectionFailed => 'Bağlantı başarısız';
+
+  @override
+  String get authRequired => 'Auth gerekli';
+
+  @override
+  String get ready => 'Hazır';
+
+  @override
+  String get mute => 'Sessize Al';
+
+  @override
+  String get unmute => 'Sesi Aç';
+
+  @override
+  String get shuffle => 'Karıştır';
+
+  @override
+  String get failedToPlaySong => 'Şarkı başlatılamadı';
+
+  @override
+  String get failedToShare => 'Paylaşım başarısız oldu';
+
+  @override
+  String get idleTitle => 'Çalan şarkı yok';
+
+  @override
+  String get idleSubtitle =>
+      'YouTube Music üzerinden bir şarkı başlat veya buradan ara';
+
+  @override
+  String get networkScannerTitle => 'Ağdaki Sunucular';
+
+  @override
+  String get networkScannerSubtitle =>
+      'Aynı Wi-Fi ağındaki Pear Desktop portlarını (8877, 26538 vb.) tarar';
+
+  @override
+  String get customPortHint =>
+      'Farklı port taramak için üstteki Port alanına yazabilirsin';
 }

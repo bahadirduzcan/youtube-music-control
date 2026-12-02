@@ -1,13 +1,14 @@
+import 'package:controlapp/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:controlapp/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'data/services/settings_service.dart';
 import 'domain/entities/app_theme.dart';
 import 'presentation/screens/home_screen.dart';
+import 'presentation/utils/theme_config.dart';
 import 'providers/music_providers.dart';
 
 void main() async {
@@ -58,17 +59,12 @@ class _MyAppState extends ConsumerState<MyApp> {
   Widget build(BuildContext context) {
     final currentTheme = ref.watch(themeProvider);
     final currentLocale = ref.watch(localeProvider);
+    final config = ThemeConfig(currentTheme);
     final isDark = currentTheme != AppTheme.light;
 
-    final Color seedColor;
-    switch (currentTheme) {
-      case AppTheme.light:
-        seedColor = const Color(0xFF5E35B1);
-      case AppTheme.dark:
-        seedColor = const Color(0xFF00E5FF);
-      case AppTheme.cosmic:
-        seedColor = const Color(0xFF00F5FF);
-    }
+    SystemChrome.setSystemUIOverlayStyle(
+      isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+    );
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -83,10 +79,11 @@ class _MyAppState extends ConsumerState<MyApp> {
       supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: seedColor,
+          seedColor: config.primaryColor,
           brightness: isDark ? Brightness.dark : Brightness.light,
         ),
-        textTheme: GoogleFonts.spaceGroteskTextTheme(
+        scaffoldBackgroundColor: config.backgroundGradient.first,
+        textTheme: GoogleFonts.interTextTheme(
           isDark ? ThemeData.dark().textTheme : ThemeData.light().textTheme,
         ),
         useMaterial3: true,

@@ -20,6 +20,8 @@ class MusicApiService {
   final String host;
   final int port;
   final String authId;
+  final http.Client _httpClient;
+  final bool _ownsHttpClient;
 
   late String _baseUrl;
   late String _wsUrl;
@@ -28,7 +30,8 @@ class MusicApiService {
   StreamSubscription? _wsSubscription;
   StreamController<MediaStatusModel>? _statusController;
   String? _accessToken;
-  Completer<void>? _tokenCompleter;
+  bool _noAuthMode = false;
+  Future<void>? _tokenRequestFuture;
   Timer? _reconnectTimer;
   Timer? _progressTimer;
   Timer? _pollTimer;
@@ -45,7 +48,9 @@ class MusicApiService {
     required this.host,
     required this.port,
     required this.authId,
-  }) {
+    http.Client? httpClient,
+  })  : _httpClient = httpClient ?? http.Client(),
+        _ownsHttpClient = httpClient == null {
     _baseUrl = 'http://$host:$port';
     _wsUrl = 'ws://$host:$port/api/v1/ws';
   }
@@ -55,36 +60,53 @@ class MusicApiService {
         if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
       };
 
-  Future<void> _ensureToken() async {
-    if (_accessToken != null) return;
-    if (_tokenCompleter != null) return _tokenCompleter!.future;
+  Future<void> _ensureToken() {
+    if (_noAuthMode || _accessToken != null) return Future<void>.value();
+    final inFlight = _tokenRequestFuture;
+    if (inFlight != null) return inFlight;
 
-    _tokenCompleter = Completer<void>();
-    try {
-      final response = await http
-          .post(Uri.parse('$_baseUrl/auth/$authId'))
-          .timeout(const Duration(seconds: 5));
-
-      if (response.statusCode != 200) {
-        throw MusicServiceException(
-          'Failed to authenticate: ${response.statusCode}',
-        );
+    final future = _fetchToken();
+    _tokenRequestFuture = future;
+    future.whenComplete(() {
+      if (identical(_tokenRequestFuture, future)) {
+        _tokenRequestFuture = null;
       }
+    }).ignore();
+    return future;
+  }
 
+  Future<void> _fetchToken() async {
+    final encodedAuthId = Uri.encodeComponent(authId.trim());
+    final response = await _httpClient
+        .post(Uri.parse('$_baseUrl/auth/$encodedAuthId'))
+        .timeout(const Duration(seconds: 5));
+
+    if (response.statusCode == 200) {
       final json = jsonDecode(response.body);
-      final token = json['accessToken'];
+      final token = json is Map ? json['accessToken'] : null;
       if (token is! String || token.isEmpty) {
         throw MusicServiceException('Invalid access token');
       }
 
       _accessToken = token;
-      _tokenCompleter!.complete();
-    } catch (e) {
-      _tokenCompleter!.completeError(e);
-      rethrow;
-    } finally {
-      _tokenCompleter = null;
+      return;
     }
+
+    // Some Pear Desktop configurations run with "No authorization" where
+    // /api/v1/song succeeds directly without a Bearer token.
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      final probe = await _httpClient
+          .get(Uri.parse('$_baseUrl/api/v1/song'))
+          .timeout(const Duration(seconds: 3));
+      if (probe.statusCode == 200 || probe.statusCode == 204) {
+        _noAuthMode = true;
+        return;
+      }
+    }
+
+    throw MusicServiceException(
+      'Failed to authenticate: ${response.statusCode}',
+    );
   }
 
   Future<http.Response> _authorizedRequest(
@@ -96,6 +118,7 @@ class MusicApiService {
 
     if (response.statusCode == 401) {
       _accessToken = null;
+      _noAuthMode = false;
       await _ensureToken();
       headers = _authHeaders();
       response = await request(headers);
@@ -104,10 +127,32 @@ class MusicApiService {
     return response;
   }
 
+  /// Tests connectivity and auth against the configured Pear Desktop server.
+  Future<({bool ok, int? latencyMs, String? error, String? trackTitle})>
+      testConnection() async {
+    final sw = Stopwatch()..start();
+    try {
+      final status = await getStatus();
+      return (
+        ok: true,
+        latencyMs: sw.elapsedMilliseconds,
+        error: null,
+        trackTitle: status.track.title.isNotEmpty ? status.track.title : null,
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        latencyMs: null,
+        error: e.toString(),
+        trackTitle: null,
+      );
+    }
+  }
+
   /// Fetch current playback status (one-time request)
   Future<MediaStatusModel> getStatus() async {
     final response = await _authorizedRequest(
-      (headers) => http.get(
+      (headers) => _httpClient.get(
         Uri.parse('$_baseUrl/api/v1/song'),
         headers: headers,
       ),
@@ -622,7 +667,7 @@ class MusicApiService {
 
   Future<void> _post(String path, {Map<String, dynamic>? body}) async {
     final response = await _authorizedRequest(
-      (headers) => http.post(
+      (headers) => _httpClient.post(
         Uri.parse('$_baseUrl$path'),
         headers: headers,
         body: body == null ? null : jsonEncode(body),
@@ -657,7 +702,7 @@ class MusicApiService {
   Future<({double volume, bool isMuted})?> getVolume() async {
     try {
       final response = await _authorizedRequest(
-        (headers) => http.get(
+        (headers) => _httpClient.get(
           Uri.parse('$_baseUrl/api/v1/volume'),
           headers: headers,
         ),
@@ -684,7 +729,9 @@ class MusicApiService {
   Future<void> seekTo(int positionMs) async {
     final current = _lastStatus;
     final maxMs = current?.track.durationMs ?? 0;
-    final clampedMs = maxMs > 0 ? positionMs.clamp(0, maxMs) : positionMs.clamp(0, positionMs);
+    final clampedMs = maxMs > 0
+        ? positionMs.clamp(0, maxMs)
+        : (positionMs < 0 ? 0 : positionMs);
     final seconds = (clampedMs / 1000).round();
 
     await _post('/api/v1/seek-to', body: {'seconds': seconds});
@@ -714,7 +761,7 @@ class MusicApiService {
   Future<String?> getLikeState() async {
     try {
       final response = await _authorizedRequest(
-        (headers) => http.get(
+        (headers) => _httpClient.get(
           Uri.parse('$_baseUrl/api/v1/like-state'),
           headers: headers,
         ),
@@ -732,31 +779,26 @@ class MusicApiService {
 
   /// Get current queue
   Future<Map<String, dynamic>?> getQueue() async {
-    try {
-      final response = await _authorizedRequest(
-        (headers) => http.get(
-          Uri.parse('$_baseUrl/api/v1/queue'),
-          headers: headers,
-        ),
-      ).timeout(const Duration(seconds: 5));
+    final response = await _authorizedRequest(
+      (headers) => _httpClient.get(
+        Uri.parse('$_baseUrl/api/v1/queue'),
+        headers: headers,
+      ),
+    ).timeout(const Duration(seconds: 5));
 
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
-      } else if (response.statusCode == 204) {
-        // No queue
-        return null;
-      }
-      return null;
-    } catch (e) {
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } else if (response.statusCode == 204) {
       return null;
     }
+    throw MusicServiceException('Failed to fetch queue: ${response.statusCode}');
   }
 
   /// Get queue info (detailed queue information)
   Future<Map<String, dynamic>?> getQueueInfo() async {
     try {
       final response = await _authorizedRequest(
-        (headers) => http.get(
+        (headers) => _httpClient.get(
           Uri.parse('$_baseUrl/api/v1/queue-info'),
           headers: headers,
         ),
@@ -765,7 +807,6 @@ class MusicApiService {
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       } else if (response.statusCode == 204) {
-        // No queue
         return null;
       }
       return null;
@@ -783,7 +824,7 @@ class MusicApiService {
   Future<bool?> getShuffleState() async {
     try {
       final response = await _authorizedRequest(
-        (headers) => http.get(
+        (headers) => _httpClient.get(
           Uri.parse('$_baseUrl/api/v1/shuffle'),
           headers: headers,
         ),
@@ -817,7 +858,7 @@ class MusicApiService {
     if (continuation != null) body['continuation'] = continuation;
 
     final response = await _authorizedRequest(
-      (headers) => http.post(
+      (headers) => _httpClient.post(
         Uri.parse('$_baseUrl/api/v1/search'),
         headers: headers,
         body: jsonEncode(body),
@@ -880,16 +921,22 @@ class MusicApiService {
 
   /// Set queue index to play a specific position in the queue
   Future<void> setQueueIndex(int index) async {
-    await _authorizedRequest(
-      (headers) => http.patch(
+    final response = await _authorizedRequest(
+      (headers) => _httpClient.patch(
         Uri.parse('$_baseUrl/api/v1/queue'),
         headers: headers,
         body: jsonEncode({'index': index}),
       ),
     ).timeout(const Duration(seconds: 5));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MusicServiceException(
+        'Failed to set queue index: ${response.statusCode}',
+      );
+    }
   }
 
-  /// Cleanup WebSocket connection
+  /// Cleanup WebSocket connection and HTTP client
   void dispose() {
     _disposed = true;
     _reconnectTimer?.cancel();
@@ -898,5 +945,8 @@ class MusicApiService {
     _wsSubscription?.cancel();
     _wsChannel?.sink.close();
     _statusController?.close();
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
   }
 }

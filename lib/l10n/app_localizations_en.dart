@@ -12,13 +12,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nowPlaying => 'Now Playing';
 
   @override
-  String get connectionLost => 'Connection Lost';
+  String get connectionLost => 'Server Unreachable';
 
   @override
-  String get checkConnection => 'Check WiFi and API server';
+  String get checkConnection =>
+      'Make sure Pear Desktop is running on your computer and both devices share the same Wi-Fi';
 
   @override
-  String get reconnect => 'RECONNECT';
+  String get reconnect => 'Reconnect';
 
   @override
   String get connecting => 'Connecting...';
@@ -45,7 +46,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sleepTimer => 'Sleep Timer';
 
   @override
-  String get sleepTimerActive => 'Music will pause automatically';
+  String get sleepTimerActive => 'Playback will pause when timer ends';
 
   @override
   String get cancelTimer => 'Cancel Timer';
@@ -57,10 +58,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get start => 'Start';
 
   @override
-  String get saveSettings => 'SAVE SETTINGS';
+  String get saveSettings => 'Save & Connect';
 
   @override
-  String get settingsSaved => 'Settings saved successfully';
+  String get settingsSaved => 'Connection settings saved';
 
   @override
   String get host => 'Host / IP Address';
@@ -72,7 +73,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get authId => 'Auth ID';
 
   @override
-  String get theme => 'Theme';
+  String get theme => 'Appearance';
 
   @override
   String get themeLight => 'Light';
@@ -96,7 +97,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get search => 'Search';
 
   @override
-  String get searchHint => 'Search for songs...';
+  String get searchHint => 'Search songs or artists...';
 
   @override
   String get searchEmpty => 'No results found';
@@ -112,18 +113,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String shareText(String title, String artist) {
-    return 'Listening to $title by $artist 🎵';
+    return 'Listening to $title by $artist';
   }
 
   @override
-  String get shareStory => 'Share as Story';
+  String get shareStory => 'Share Story Card';
 
   @override
   String get storyPreview => 'Story Preview';
 
   @override
   String get infoTip =>
-      'Make sure YouTube Music Control server is running on your computer.';
+      'Auto-discover Pear Desktop servers on your Wi-Fi network, or enter host and port manually.';
 
   @override
   String get listeningOn => 'Listening on';
@@ -135,10 +136,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get enterValidHost => 'Enter a valid IP address or hostname';
 
   @override
-  String get enterValidPort => 'Enter a valid port (1-65535)';
+  String get enterValidPort => 'Port must be between 1 and 65535';
 
   @override
-  String get enterAuthId => 'Enter Auth ID';
+  String get enterAuthId => 'Auth ID must be at least 3 characters';
 
   @override
   String get rawData => 'Raw Data';
@@ -148,4 +149,93 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playing => 'Playing';
+
+  @override
+  String get connectionSection => 'Connection';
+
+  @override
+  String get scanNetwork => 'Scan Network';
+
+  @override
+  String get scanningNetwork => 'Scanning local network...';
+
+  @override
+  String get stopScan => 'Stop Scan';
+
+  @override
+  String serversFound(int count) {
+    return '$count server(s) found';
+  }
+
+  @override
+  String get noServersFound => 'No Pear Desktop server found on this network';
+
+  @override
+  String get tapToConnect => 'Connect';
+
+  @override
+  String get connected => 'Connected';
+
+  @override
+  String connectedTo(String address) {
+    return 'Connected to $address';
+  }
+
+  @override
+  String autoDiscovered(String address) {
+    return 'Server auto-discovered: $address';
+  }
+
+  @override
+  String get testConnection => 'Test Connection';
+
+  @override
+  String get testingConnection => 'Testing...';
+
+  @override
+  String connectionSuccess(int ms) {
+    return 'Connected ($ms ms)';
+  }
+
+  @override
+  String get connectionFailed => 'Connection failed';
+
+  @override
+  String get authRequired => 'Auth required';
+
+  @override
+  String get ready => 'Ready';
+
+  @override
+  String get mute => 'Mute';
+
+  @override
+  String get unmute => 'Unmute';
+
+  @override
+  String get shuffle => 'Shuffle';
+
+  @override
+  String get failedToPlaySong => 'Failed to play song';
+
+  @override
+  String get failedToShare => 'Failed to share';
+
+  @override
+  String get idleTitle => 'Nothing playing';
+
+  @override
+  String get idleSubtitle =>
+      'Start a track in YouTube Music or search from here';
+
+  @override
+  String get networkScannerTitle => 'Servers on Network';
+
+  @override
+  String get networkScannerSubtitle =>
+      'Scans your Wi-Fi for Pear Desktop ports (8877, 26538, etc.)';
+
+  @override
+  String get customPortHint =>
+      'Enter any custom port above to include it in the scan';
 }

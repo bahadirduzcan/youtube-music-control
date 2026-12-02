@@ -1,9 +1,9 @@
 {
   "@@locale": "en",
   "nowPlaying": "Now Playing",
-  "connectionLost": "Connection Lost",
-  "checkConnection": "Check WiFi and API server",
-  "reconnect": "RECONNECT",
+  "connectionLost": "Server Unreachable",
+  "checkConnection": "Make sure Pear Desktop is running on your computer and both devices share the same Wi-Fi",
+  "reconnect": "Reconnect",
   "connecting": "Connecting...",
   "settings": "Settings",
   "volume": "Volume",
@@ -12,16 +12,16 @@
   "queueError": "Failed to load queue",
   "retry": "Retry",
   "sleepTimer": "Sleep Timer",
-  "sleepTimerActive": "Music will pause automatically",
+  "sleepTimerActive": "Playback will pause when timer ends",
   "cancelTimer": "Cancel Timer",
   "minutes": "Minutes",
   "start": "Start",
-  "saveSettings": "SAVE SETTINGS",
-  "settingsSaved": "Settings saved successfully",
+  "saveSettings": "Save & Connect",
+  "settingsSaved": "Connection settings saved",
   "host": "Host / IP Address",
   "port": "Port",
   "authId": "Auth ID",
-  "theme": "Theme",
+  "theme": "Appearance",
   "themeLight": "Light",
   "themeDark": "Dark",
   "themeCosmic": "Cosmic",
@@ -29,27 +29,73 @@
   "english": "English",
   "turkish": "Türkçe",
   "search": "Search",
-  "searchHint": "Search for songs...",
+  "searchHint": "Search songs or artists...",
   "searchEmpty": "No results found",
   "addToQueue": "Add to queue",
   "addedToQueue": "Added to queue",
   "share": "Share",
-  "shareText": "Listening to {title} by {artist} 🎵",
+  "shareText": "Listening to {title} by {artist}",
   "@shareText": {
     "placeholders": {
       "title": {"type": "String"},
       "artist": {"type": "String"}
     }
   },
-  "shareStory": "Share as Story",
+  "shareStory": "Share Story Card",
   "storyPreview": "Story Preview",
-  "infoTip": "Make sure YouTube Music Control server is running on your computer.",
+  "infoTip": "Auto-discover Pear Desktop servers on your Wi-Fi network, or enter host and port manually.",
   "listeningOn": "Listening on",
   "invalidPort": "Invalid port number",
   "enterValidHost": "Enter a valid IP address or hostname",
-  "enterValidPort": "Enter a valid port (1-65535)",
-  "enterAuthId": "Enter Auth ID",
+  "enterValidPort": "Port must be between 1 and 65535",
+  "enterAuthId": "Auth ID must be at least 3 characters",
   "rawData": "Raw Data",
   "upNext": "Up Next",
-  "playing": "Playing"
+  "playing": "Playing",
+  "connectionSection": "Connection",
+  "scanNetwork": "Scan Network",
+  "scanningNetwork": "Scanning local network...",
+  "stopScan": "Stop Scan",
+  "serversFound": "{count} server(s) found",
+  "@serversFound": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "noServersFound": "No Pear Desktop server found on this network",
+  "tapToConnect": "Connect",
+  "connected": "Connected",
+  "connectedTo": "Connected to {address}",
+  "@connectedTo": {
+    "placeholders": {
+      "address": {"type": "String"}
+    }
+  },
+  "autoDiscovered": "Server auto-discovered: {address}",
+  "@autoDiscovered": {
+    "placeholders": {
+      "address": {"type": "String"}
+    }
+  },
+  "testConnection": "Test Connection",
+  "testingConnection": "Testing...",
+  "connectionSuccess": "Connected ({ms} ms)",
+  "@connectionSuccess": {
+    "placeholders": {
+      "ms": {"type": "int"}
+    }
+  },
+  "connectionFailed": "Connection failed",
+  "authRequired": "Auth required",
+  "ready": "Ready",
+  "mute": "Mute",
+  "unmute": "Unmute",
+  "shuffle": "Shuffle",
+  "failedToPlaySong": "Failed to play song",
+  "failedToShare": "Failed to share",
+  "idleTitle": "Nothing playing",
+  "idleSubtitle": "Start a track in YouTube Music or search from here",
+  "networkScannerTitle": "Servers on Network",
+  "networkScannerSubtitle": "Scans your Wi-Fi for Pear Desktop ports (8877, 26538, etc.)",
+  "customPortHint": "Enter any custom port above to include it in the scan"
 }

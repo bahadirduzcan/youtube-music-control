@@ -1,30 +1,169 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:controlapp/data/models/media_status_model.dart';
+import 'package:controlapp/data/models/track_model.dart';
+import 'package:controlapp/domain/entities/discovered_server.dart';
+import 'package:controlapp/domain/entities/media_status.dart';
+import 'package:controlapp/l10n/app_localizations.dart';
+import 'package:controlapp/presentation/screens/home_screen.dart';
+import 'package:controlapp/presentation/screens/settings_screen.dart';
+import 'package:controlapp/providers/music_providers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:controlapp/main.dart';
+class _FakeDiscoveryNotifier extends DiscoveryNotifier {
+  _FakeDiscoveryNotifier(super.ref, DiscoveryState initialState) {
+    state = initialState;
+  }
+
+  @override
+  Future<List<DiscoveredServer>> startScan({
+    String? preferredHost,
+    int? preferredPort,
+    String? authId,
+    List<int> extraPorts = const [],
+    bool autoConnectIfSingle = false,
+    bool markAutoAttempted = false,
+  }) async {
+    return state.servers;
+  }
+}
+
+Widget _wrapWithApp({
+  required Widget home,
+  required List<Override> overrides,
+  Locale locale = const Locale('tr'),
+}) {
+  return ProviderScope(
+    overrides: overrides,
+    child: MaterialApp(
+      locale: locale,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: home,
+    ),
+  );
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  TestWidgetsFlutterBinding.ensureInitialized();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  testWidgets('HomeScreen displays active track, controls, and host pill',
+      (WidgetTester tester) async {
+    const sampleStatus = MediaStatusModel(
+      track: TrackModel(
+        title: 'Bohemian Rhapsody',
+        artist: 'Queen',
+        album: 'A Night at the Opera',
+        durationMs: 354000,
+      ),
+      state: PlaybackState.paused,
+      positionMs: 65000,
+    );
+
+    await tester.pumpWidget(
+      _wrapWithApp(
+        home: const HomeScreen(),
+        overrides: [
+          statusStreamProvider.overrideWith((ref) => Stream.value(sampleStatus)),
+          discoveryProvider.overrideWith(
+            (ref) => _FakeDiscoveryNotifier(ref, const DiscoveryState()),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Bohemian Rhapsody'), findsOneWidget);
+    expect(find.text('Queen'), findsOneWidget);
+    expect(find.text('192.168.1.48:8877'), findsOneWidget);
+    expect(find.text('1:05'), findsOneWidget);
+    expect(find.text('5:54'), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.shuffle_rounded), findsOneWidget);
+  });
+
+  testWidgets('HomeScreen displays idle state when connected with empty track',
+      (WidgetTester tester) async {
+    const idleStatus = MediaStatusModel(
+      track: TrackModel(title: '', artist: '', album: '', durationMs: 0),
+      state: PlaybackState.stopped,
+      positionMs: 0,
+    );
+
+    await tester.pumpWidget(
+      _wrapWithApp(
+        home: const HomeScreen(),
+        overrides: [
+          statusStreamProvider.overrideWith((ref) => Stream.value(idleStatus)),
+          discoveryProvider.overrideWith(
+            (ref) => _FakeDiscoveryNotifier(ref, const DiscoveryState()),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Çalan şarkı yok'), findsOneWidget);
+    expect(find.text('Ara'), findsOneWidget);
+  });
+
+  testWidgets('SettingsScreen renders Turkish l10n and discovered LAN servers',
+      (WidgetTester tester) async {
+    const discovered = DiscoveredServer(
+      host: '192.168.1.99',
+      port: 26538,
+      latencyMs: 11,
+      currentTrackTitle: 'Daft Punk - Harder Better',
+    );
+
+    await tester.pumpWidget(
+      _wrapWithApp(
+        home: const SettingsScreen(),
+        overrides: [
+          statusStreamProvider.overrideWith((ref) => const Stream.empty()),
+          discoveryProvider.overrideWith(
+            (ref) => _FakeDiscoveryNotifier(
+              ref,
+              const DiscoveryState(
+                hasScanned: true,
+                servers: [discovered],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ayarlar'), findsOneWidget);
+    expect(find.text('Ağdaki Sunucular'), findsOneWidget);
+    expect(find.text('Ağda Sunucu Bul'), findsOneWidget);
+    expect(find.text('192.168.1.99:26538'), findsOneWidget);
+    expect(find.text('Bağlan'), findsOneWidget);
+    expect(find.text('Kaydet ve Bağlan'), findsOneWidget);
+    expect(find.text('Bağlantıyı Test Et'), findsOneWidget);
+
+    // Tapping discovered server fills host & port and updates config
+    await tester.tap(find.text('192.168.1.99:26538'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('192.168.1.99'), findsOneWidget);
+    expect(find.text('26538'), findsOneWidget);
   });
 }

@@ -1,20 +1,23 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
+
+import 'package:controlapp/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:controlapp/l10n/app_localizations.dart';
 
-import '../../providers/music_providers.dart';
+import '../../data/models/media_status_model.dart';
 import '../../domain/entities/media_status.dart';
-import '../utils/theme_config.dart';
+import '../../providers/music_providers.dart';
 import '../utils/share_helper.dart';
-import '../widgets/floating_particles.dart';
-import '../widgets/waveform_progress_bar.dart';
+import '../utils/theme_config.dart';
 import '../widgets/animated_gradient_background.dart';
-import 'settings_screen.dart';
+import '../widgets/network_scanner_sheet.dart';
+import '../widgets/waveform_progress_bar.dart';
 import 'queue_screen.dart';
 import 'search_screen.dart';
+import 'settings_screen.dart';
 import 'story_preview_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -28,9 +31,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
   MediaStatus? _lastValidStatus;
   int _errorCount = 0;
+  bool _timedOut = false;
   bool _isLiked = false;
   bool _isDisliked = false;
   String? _currentTrackId;
+  double? _scrubProgress;
   Timer? _connectionTimer;
 
   @override
@@ -38,8 +43,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _startConnectionTimer();
-    // Sync real player volume once the first frame is ready.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncVolume());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncVolume();
+      _syncShuffle();
+    });
   }
 
   @override
@@ -54,19 +61,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (state == AppLifecycleState.resumed) {
       ref.read(musicApiServiceProvider).refreshStatus();
       _syncVolume();
+      _syncShuffle();
     }
   }
 
-  /// Read the current volume from the player so the slider/overlay reflect
-  /// the real value instead of always starting at the default.
+  void _startConnectionTimer() {
+    _connectionTimer?.cancel();
+    _timedOut = false;
+    _connectionTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || _lastValidStatus != null) return;
+      setState(() => _timedOut = true);
+      ref.read(discoveryProvider.notifier).triggerAutoDiscoveryIfNeeded();
+    });
+  }
+
   Future<void> _syncVolume() async {
     final vol = await ref.read(musicApiServiceProvider).getVolume();
     if (!mounted || vol == null) return;
     ref.read(volumeProvider.notifier).state = vol.volume;
+    ref.read(isMutedProvider.notifier).state = vol.isMuted;
   }
 
-  /// Fetch the like/dislike state of the current track from the server so the
-  /// heart/thumb icons reflect what's actually saved on YouTube Music.
+  Future<void> _syncShuffle() async {
+    final shuffle = await ref.read(musicApiServiceProvider).getShuffleState();
+    if (!mounted || shuffle == null) return;
+    ref.read(shuffleProvider.notifier).state = shuffle;
+  }
+
   Future<void> _syncLikeState(String trackId) async {
     final state = await ref.read(musicApiServiceProvider).getLikeState();
     if (!mounted || _currentTrackId != trackId) return;
@@ -76,115 +97,433 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
   }
 
-  void _startConnectionTimer() {
-    _connectionTimer?.cancel();
-    _connectionTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted && _lastValidStatus == null) {
-        setState(() => _errorCount = 10);
-      }
-    });
+  Future<void> _runAction(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (_) {
+      // Errors are surfaced via connection status stream / reconnect flow.
+    }
+  }
+
+  void _handleStatusUpdate(AsyncValue<MediaStatusModel> next) {
+    next.when(
+      data: (status) {
+        final hasTrackData = status.track.title.isNotEmpty ||
+            status.track.artist.isNotEmpty ||
+            status.track.durationMs > 0;
+
+        MediaStatus resolved;
+        if (hasTrackData) {
+          resolved = status;
+        } else if (_lastValidStatus != null) {
+          resolved = MediaStatus(
+            track: _lastValidStatus!.track,
+            state: status.state,
+            positionMs: status.positionMs > 0
+                ? status.positionMs
+                : _lastValidStatus!.positionMs,
+          );
+        } else {
+          resolved = status;
+        }
+
+        final newTrackId =
+            '${resolved.track.title}_${resolved.track.artist}';
+        final trackChanged = _currentTrackId != newTrackId;
+
+        _connectionTimer?.cancel();
+        if (mounted) {
+          setState(() {
+            _lastValidStatus = resolved;
+            _errorCount = 0;
+            _timedOut = false;
+            if (trackChanged) {
+              _currentTrackId = newTrackId;
+              _isLiked = false;
+              _isDisliked = false;
+            }
+          });
+        }
+
+        if (ref.read(discoveryProvider).autoAttempted) {
+          ref.read(discoveryProvider.notifier).resetAutoAttempt();
+        }
+
+        if (trackChanged && resolved.track.title.isNotEmpty) {
+          _syncLikeState(newTrackId);
+          _syncVolume();
+          _syncShuffle();
+        }
+      },
+      error: (_, __) {
+        if (!mounted) return;
+        setState(() => _errorCount++);
+        if (_lastValidStatus == null && _errorCount >= 2) {
+          ref.read(discoveryProvider.notifier).triggerAutoDiscoveryIfNeeded();
+        }
+      },
+      loading: () {},
+    );
   }
 
   String _formatTime(int seconds) {
     if (seconds < 0) seconds = 0;
     final minutes = seconds ~/ 60;
     final remaining = seconds % 60;
-    final padded = remaining.toString().padLeft(2, '0');
-    return '$minutes:$padded';
+    return '$minutes:${remaining.toString().padLeft(2, '0')}';
   }
 
-  void _showVolumeOverlay(BuildContext context, ThemeConfig theme) {
+  String _formatRemainingTimer(Duration remaining) {
+    final hours = remaining.inHours;
+    final mins = remaining.inMinutes.remainder(60);
+    final secs = remaining.inSeconds.remainder(60);
+    if (hours > 0) {
+      return '${hours}h ${mins.toString().padLeft(2, '0')}m';
+    }
+    return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+
+  void _manualReconnect() {
+    setState(() {
+      _errorCount = 0;
+      _timedOut = false;
+    });
+    _startConnectionTimer();
+    ref.read(discoveryProvider.notifier).resetAutoAttempt();
+    ref.invalidate(statusStreamProvider);
+  }
+
+  void _openNetworkScanner(ThemeConfig theme) {
     final l10n = AppLocalizations.of(context)!;
-    showDialog(
+    showNetworkScannerSheet(
+      context,
+      theme: theme,
+      onSelected: (server) {
+        if (!mounted) return;
+        setState(() {
+          _lastValidStatus = null;
+          _errorCount = 0;
+          _timedOut = false;
+        });
+        _startConnectionTimer();
+        ScaffoldMessenger.of(context).showSnackBar(
+          theme.buildSnackBar(
+            message: l10n.connectedTo(server.address),
+            icon: Icons.check_circle_rounded,
+            isSuccess: true,
+          ),
+        );
+      },
+    );
+  }
+
+  void _showVolumeSheet(BuildContext context, ThemeConfig theme) {
+    _syncVolume();
+    final l10n = AppLocalizations.of(context)!;
+    showModalBottomSheet<void>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.5),
-      builder: (_) => Center(
-        child: Consumer(
-          builder: (context, ref, _) {
-            final volumeValue = ref.watch(volumeProvider);
-            return Material(
-              color: Colors.transparent,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                  child: Container(
-                    width: 300,
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+      backgroundColor: Colors.transparent,
+      builder: (_) => Consumer(
+        builder: (ctx, ref, _) {
+          final volumeValue = ref.watch(volumeProvider);
+          final isMuted = ref.watch(isMutedProvider);
+
+          Future<void> applyVolume(double nextVol) async {
+            final clamped = nextVol.clamp(0.0, 100.0);
+            ref.read(volumeProvider.notifier).state = clamped;
+            if (clamped > 0 && isMuted) {
+              ref.read(isMutedProvider.notifier).state = false;
+            }
+            await _runAction(
+              () => ref.read(musicApiServiceProvider).setVolume(clamped),
+            );
+          }
+
+          return SafeArea(
+            top: false,
+            child: Container(
+              decoration: BoxDecoration(
+                color: theme.overlayBackgroundColor,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(28)),
+                border: Border(top: BorderSide(color: theme.cardBorderColor)),
+              ),
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
                     decoration: BoxDecoration(
-                      color: theme.cardColor,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: theme.primaryColor.withValues(alpha: 0.3),
-                        width: 1.5,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: theme.primaryColor.withValues(alpha: 0.2),
-                          blurRadius: 20,
-                          spreadRadius: 5,
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.volume,
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: theme.primaryColor,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        Row(
-                          children: [
-                            Icon(Icons.volume_down, color: theme.textSecondaryColor, size: 20),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: SliderTheme(
-                                data: SliderThemeData(
-                                  trackHeight: 4,
-                                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-                                  activeTrackColor: theme.primaryColor,
-                                  inactiveTrackColor: theme.textSecondaryColor.withValues(alpha: 0.2),
-                                  thumbColor: theme.textPrimaryColor,
-                                ),
-                                child: Slider(
-                                  value: volumeValue,
-                                  min: 0,
-                                  max: 100,
-                                  onChanged: (value) {
-                                    ref.read(volumeProvider.notifier).state = value;
-                                  },
-                                  onChangeEnd: (value) async {
-                                    await ref.read(musicApiServiceProvider).setVolume(value);
-                                  },
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Icon(Icons.volume_up, color: theme.textSecondaryColor, size: 20),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '${volumeValue.round()}%',
-                          style: TextStyle(
-                            color: theme.primaryColor,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 24,
-                          ),
-                        ),
-                      ],
+                      color: theme.textSecondaryColor.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        l10n.volume,
+                        style: theme.displayStyle(fontSize: 18),
+                      ),
+                      Text(
+                        isMuted ? l10n.mute : '${volumeValue.round()}%',
+                        style: theme.tabularStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: isMuted
+                              ? theme.textSecondaryColor
+                              : theme.primaryColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Icon(
+                        isMuted || volumeValue == 0
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_down_rounded,
+                        color: theme.textSecondaryColor,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 5,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 8,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 16,
+                            ),
+                            activeTrackColor: isMuted
+                                ? theme.textSecondaryColor
+                                : theme.primaryColor,
+                            inactiveTrackColor:
+                                theme.textSecondaryColor.withValues(alpha: 0.2),
+                            thumbColor: theme.textPrimaryColor,
+                          ),
+                          child: Slider(
+                            value: volumeValue.clamp(0.0, 100.0),
+                            min: 0,
+                            max: 100,
+                            onChanged: (value) {
+                              ref.read(volumeProvider.notifier).state = value;
+                            },
+                            onChangeEnd: applyVolume,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.volume_up_rounded,
+                        color: theme.textSecondaryColor,
+                        size: 22,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            applyVolume(volumeValue - 5);
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: theme.textPrimaryColor,
+                            side: BorderSide(color: theme.cardBorderColor),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: Text(
+                            '-5%',
+                            style: theme.tabularStyle(
+                              fontSize: 13,
+                              color: theme.textPrimaryColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton.icon(
+                          onPressed: () async {
+                            HapticFeedback.lightImpact();
+                            final nextMuted = !isMuted;
+                            ref.read(isMutedProvider.notifier).state =
+                                nextMuted;
+                            await _runAction(
+                              () => ref
+                                  .read(musicApiServiceProvider)
+                                  .sendControl('toggleMute'),
+                            );
+                          },
+                          icon: Icon(
+                            isMuted
+                                ? Icons.volume_up_rounded
+                                : Icons.volume_off_rounded,
+                            size: 18,
+                          ),
+                          label: Text(isMuted ? l10n.unmute : l10n.mute),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: isMuted
+                                ? theme.primaryColor
+                                : theme.inputFillColor,
+                            foregroundColor: isMuted
+                                ? theme.onPrimaryColor
+                                : theme.textPrimaryColor,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            applyVolume(volumeValue + 5);
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: theme.textPrimaryColor,
+                            side: BorderSide(color: theme.cardBorderColor),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: Text(
+                            '+5%',
+                            style: theme.tabularStyle(
+                              fontSize: 13,
+                              color: theme.textPrimaryColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showShareMenu(ThemeConfig theme, MediaStatus status) {
+    final l10n = AppLocalizations.of(context)!;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Container(
+          decoration: BoxDecoration(
+            color: theme.overlayBackgroundColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border(top: BorderSide(color: theme.cardBorderColor)),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: theme.textSecondaryColor.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            );
-          },
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: theme.primaryColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(Icons.share_rounded, color: theme.primaryColor),
+                ),
+                title: Text(
+                  l10n.share,
+                  style: theme.bodyStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  '${status.track.title} — ${status.track.artist}',
+                  style: theme.bodyStyle(
+                    fontSize: 12,
+                    color: theme.textSecondaryColor,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  ShareHelper.shareTrack(
+                    status.track,
+                    l10n.shareText(status.track.title, status.track.artist),
+                  );
+                },
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: theme.secondaryColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.auto_awesome_mosaic_rounded,
+                    color: theme.secondaryColor,
+                  ),
+                ),
+                title: Text(
+                  l10n.shareStory,
+                  style: theme.bodyStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          StoryPreviewScreen(track: status.track, theme: theme),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -193,605 +532,969 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   @override
   Widget build(BuildContext context) {
     final statusAsync = ref.watch(statusStreamProvider);
-    final volumeValue = ref.watch(volumeProvider);
     final currentTheme = ref.watch(themeProvider);
     final theme = ThemeConfig(currentTheme);
+    final discovery = ref.watch(discoveryProvider);
+    final l10n = AppLocalizations.of(context)!;
 
-    // Track last valid status and errors
-    statusAsync.when(
-      data: (status) {
-        final hasTrackData = status.track.title.isNotEmpty ||
-            status.track.artist.isNotEmpty ||
-            status.track.durationMs > 0;
-
-        if (hasTrackData) {
-          _lastValidStatus = status;
-        } else if (_lastValidStatus != null) {
-          _lastValidStatus = MediaStatus(
-            track: _lastValidStatus!.track,
-            state: status.state,
-            positionMs: status.positionMs > 0
-                ? status.positionMs
-                : _lastValidStatus!.positionMs,
-          );
-        }
-
-        _errorCount = 0;
-        _connectionTimer?.cancel();
-      },
-      error: (_, __) {
-        _errorCount++;
-      },
-      loading: () {},
+    ref.listen<AsyncValue<MediaStatusModel>>(
+      statusStreamProvider,
+      (_, next) => _handleStatusUpdate(next),
     );
 
-    final shouldShowError = _lastValidStatus == null && _errorCount > 3;
+    ref.listen<DiscoveryState>(discoveryProvider, (prev, next) {
+      final server = next.autoConnectedServer;
+      if (server != null && prev?.autoConnectedServer != server) {
+        setState(() {
+          _lastValidStatus = null;
+          _errorCount = 0;
+          _timedOut = false;
+        });
+        _startConnectionTimer();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            theme.buildSnackBar(
+              message: l10n.autoDiscovered(server.address),
+              icon: Icons.radar_rounded,
+              isSuccess: true,
+            ),
+          );
+        }
+      }
+    });
+
+    final shouldShowError =
+        _lastValidStatus == null && (_timedOut || _errorCount > 2);
     final effectiveStatus =
         shouldShowError ? null : (_lastValidStatus ?? statusAsync.valueOrNull);
     final isPlaying = effectiveStatus?.state == PlaybackState.playing;
+    final hasTrack = effectiveStatus != null &&
+        (effectiveStatus.track.title.isNotEmpty ||
+            effectiveStatus.track.artist.isNotEmpty);
 
     return Scaffold(
       body: Stack(
         children: [
-          // Animated gradient background
           AnimatedGradientBackground(
             isPlaying: isPlaying,
             colors: theme.backgroundGradient,
           ),
-          // Album art blur background
           if (theme.useAlbumArtBlur &&
               effectiveStatus != null &&
               effectiveStatus.track.albumArtUrl != null)
             Positioned.fill(
-              child: Stack(
-                children: [
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 35, sigmaY: 35),
-                    child: Image.network(
-                      effectiveStatus.track.albumArtUrl!,
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      height: double.infinity,
-                      errorBuilder: (_, __, ___) => SizedBox.shrink(),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 600),
+                child: Stack(
+                  key: ValueKey(effectiveStatus.track.albumArtUrl),
+                  fit: StackFit.expand,
+                  children: [
+                    ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: 48, sigmaY: 48),
+                      child: Image.network(
+                        effectiveStatus.track.albumArtUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.62),
+                            Colors.black.withValues(alpha: 0.80),
+                            Colors.black.withValues(alpha: 0.92),
+                          ],
+                          stops: const [0.0, 0.55, 1.0],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          SafeArea(
+            child: Column(
+              children: [
+                _buildTopBar(
+                  theme: theme,
+                  isConnected: effectiveStatus != null,
+                  isScanning: discovery.isScanning,
+                ),
+                Expanded(
+                  child: _buildBody(
+                    effectiveStatus: effectiveStatus,
+                    hasTrack: hasTrack,
+                    shouldShowError: shouldShowError,
+                    discovery: discovery,
+                    theme: theme,
+                    l10n: l10n,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar({
+    required ThemeConfig theme,
+    required bool isConnected,
+    required bool isScanning,
+  }) {
+    final config = ref.watch(musicConfigProvider);
+    final sleepTimer = ref.watch(sleepTimerProvider);
+
+    final statusDotColor = isConnected
+        ? theme.successColor
+        : (isScanning ? theme.warningColor : theme.errorColor);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 16, 4),
+      child: Row(
+        children: [
+          // Interactive Connection Status Pill (tapping opens LAN scanner)
+          Flexible(
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: () => _openNetworkScanner(theme),
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: theme.cardColor,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: theme.cardBorderColor),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: statusDotColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          '${config.host}:${config.port}',
+                          style: theme.tabularStyle(
+                            fontSize: 12,
+                            color: theme.textPrimaryColor,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: theme.textSecondaryColor,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (sleepTimer.isActive) ...[
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+              ),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: theme.primaryColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: theme.primaryColor.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.bedtime_rounded,
+                      size: 14,
+                      color: theme.primaryColor,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      _formatRemainingTimer(sleepTimer.remaining),
+                      style: theme.tabularStyle(
+                        fontSize: 11.5,
+                        color: theme.primaryColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const Spacer(),
+          _TopIconButton(
+            icon: Icons.search_rounded,
+            theme: theme,
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SearchScreen()),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _TopIconButton(
+            icon: Icons.queue_music_rounded,
+            theme: theme,
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const QueueScreen()),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _TopIconButton(
+            icon: Icons.tune_rounded,
+            theme: theme,
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody({
+    required MediaStatus? effectiveStatus,
+    required bool hasTrack,
+    required bool shouldShowError,
+    required DiscoveryState discovery,
+    required ThemeConfig theme,
+    required AppLocalizations l10n,
+  }) {
+    if (effectiveStatus == null && shouldShowError) {
+      return _buildErrorState(theme, l10n, discovery);
+    }
+    if (effectiveStatus == null) {
+      return _buildLoadingState(theme, l10n, discovery);
+    }
+    if (!hasTrack) {
+      return _buildIdleState(theme, l10n);
+    }
+    return _buildPlayerContent(effectiveStatus, theme, l10n);
+  }
+
+  Widget _buildLoadingState(
+    ThemeConfig theme,
+    AppLocalizations l10n,
+    DiscoveryState discovery,
+  ) {
+    final config = ref.watch(musicConfigProvider);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 36,
+              height: 36,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                valueColor: AlwaysStoppedAnimation(theme.primaryColor),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              discovery.isScanning ? l10n.scanningNetwork : l10n.connecting,
+              style: theme.displayStyle(fontSize: 18),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${config.host}:${config.port}',
+              style: theme.tabularStyle(
+                fontSize: 13,
+                color: theme.textSecondaryColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIdleState(ThemeConfig theme, AppLocalizations l10n) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 360),
+          padding: const EdgeInsets.all(28),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: theme.cardBorderColor),
+            boxShadow: theme.cardShadow,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  color: theme.primaryColor.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.headphones_rounded,
+                  size: 32,
+                  color: theme.primaryColor,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                l10n.idleTitle,
+                style: theme.displayStyle(fontSize: 20),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                l10n.idleSubtitle,
+                style: theme.bodyStyle(
+                  fontSize: 13.5,
+                  color: theme.textSecondaryColor,
+                  height: 1.4,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const SearchScreen()),
+                  ),
+                  icon: const Icon(Icons.search_rounded, size: 18),
+                  label: Text(l10n.search),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: theme.primaryColor,
+                    foregroundColor: theme.onPrimaryColor,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.black.withValues(alpha: 0.7),
-                          Colors.black.withValues(alpha: 0.85),
-                        ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState(
+    ThemeConfig theme,
+    AppLocalizations l10n,
+    DiscoveryState discovery,
+  ) {
+    final config = ref.watch(musicConfigProvider);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 400),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: theme.cardBorderColor),
+            boxShadow: theme.cardShadow,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  color: (discovery.isScanning
+                          ? theme.primaryColor
+                          : theme.errorColor)
+                      .withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  discovery.isScanning
+                      ? Icons.radar_rounded
+                      : Icons.wifi_off_rounded,
+                  size: 30,
+                  color: discovery.isScanning
+                      ? theme.primaryColor
+                      : theme.errorColor,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                discovery.isScanning
+                    ? l10n.scanningNetwork
+                    : l10n.connectionLost,
+                style: theme.displayStyle(fontSize: 21),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '${l10n.checkConnection}\n(${config.host}:${config.port})',
+                style: theme.bodyStyle(
+                  fontSize: 13,
+                  color: theme.textSecondaryColor,
+                  height: 1.45,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+
+              // Embedded LAN Discovery panel so user sees live auto-scan & servers immediately
+              NetworkDiscoveryPanel(
+                theme: theme,
+                onServerConnected: (server) {
+                  if (!mounted) return;
+                  setState(() {
+                    _lastValidStatus = null;
+                    _errorCount = 0;
+                    _timedOut = false;
+                  });
+                  _startConnectionTimer();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    theme.buildSnackBar(
+                      message: l10n.connectedTo(server.address),
+                      icon: Icons.check_circle_rounded,
+                      isSuccess: true,
+                    ),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _manualReconnect,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(l10n.reconnect),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.textPrimaryColor,
+                        side: BorderSide(color: theme.cardBorderColor),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SettingsScreen(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: Text(l10n.settings),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.textPrimaryColor,
+                        side: BorderSide(color: theme.cardBorderColor),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
                   ),
                 ],
               ),
-            ),
-          SafeArea(
-            child: _buildContent(
-                effectiveStatus, shouldShowError, volumeValue, theme),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildContent(MediaStatus? effectiveStatus, bool shouldShowError,
-      double volumeValue, ThemeConfig theme) {
-    final l10n = AppLocalizations.of(context)!;
-    if (effectiveStatus == null && shouldShowError) {
-      return _buildErrorState(theme, l10n);
-    }
-    if (effectiveStatus == null) {
-      return _buildLoadingState(theme, l10n);
-    }
-    return _buildMainContent(effectiveStatus, volumeValue, theme);
-  }
+  Widget _buildPlayerContent(
+    MediaStatus status,
+    ThemeConfig theme,
+    AppLocalizations l10n,
+  ) {
+    final isPlaying = status.state == PlaybackState.playing;
+    final volumeValue = ref.watch(volumeProvider);
+    final isMuted = ref.watch(isMutedProvider);
+    final isShuffle = ref.watch(shuffleProvider);
 
-  Widget _buildErrorState(ThemeConfig theme, AppLocalizations l10n) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(32),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: Container(
-              padding: const EdgeInsets.all(32),
-              decoration: BoxDecoration(
-                color: theme.cardColor,
-                borderRadius: BorderRadius.circular(32),
-                border: Border.all(
-                  color: Color(0xFFFF0080).withValues(alpha: 0.3),
-                  width: 1.5,
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.wifi_off_rounded, size: 56, color: Color(0xFFFF0080)),
-                  const SizedBox(height: 24),
-                  Text(
-                    l10n.connectionLost,
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: theme.textPrimaryColor),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 12),
-                  Builder(
-                    builder: (context) {
-                      final config = ref.watch(musicConfigProvider);
-                      return Text(
-                        '${l10n.checkConnection}\n${config.host}:${config.port}',
-                        style: TextStyle(fontSize: 14, color: theme.textSecondaryColor),
-                        textAlign: TextAlign.center,
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      setState(() => _errorCount = 0);
-                      _startConnectionTimer();
-                      ref.invalidate(statusStreamProvider);
-                    },
-                    icon: Icon(Icons.refresh_rounded),
-                    label: Text(l10n.reconnect),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Color(0xFF00F5FF),
-                      foregroundColor: Colors.black,
-                      padding: EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+    final displayedElapsedSeconds = _scrubProgress != null
+        ? ((status.track.durationMs * _scrubProgress!) / 1000).round()
+        : status.elapsedSeconds;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxArtByWidth = constraints.maxWidth - 48;
+        final availableForArt = constraints.maxHeight - 332;
+        final artSize =
+            math.min(maxArtByWidth, availableForArt).clamp(132.0, 300.0);
+        final compact = constraints.maxHeight < 580;
+
+        return SingleChildScrollView(
+          physics: const BouncingScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(24, compact ? 4 : 8, 24, compact ? 12 : 20),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: math.max(0, constraints.maxHeight - (compact ? 16 : 28)),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                SizedBox(height: compact ? 4 : 10),
+                // Responsive hero album art with tactile play/pause scale
+                AnimatedScale(
+                  scale: isPlaying ? 1.0 : 0.94,
+                  duration: const Duration(milliseconds: 350),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 350),
+                    width: artSize,
+                    height: artSize,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isPlaying ? 0.46 : 0.24,
+                          ),
+                          blurRadius: isPlaying ? 40 : 20,
+                          offset: Offset(0, isPlaying ? 18 : 10),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 420),
+                        child: status.track.albumArtUrl != null
+                            ? Image.network(
+                                status.track.albumArtUrl!,
+                                key: ValueKey(status.track.albumArtUrl),
+                                fit: BoxFit.cover,
+                                width: artSize,
+                                height: artSize,
+                                errorBuilder: (_, __, ___) =>
+                                    _buildPlaceholderArt(theme, artSize),
+                              )
+                            : _buildPlaceholderArt(theme, artSize),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  TextButton.icon(
-                    onPressed: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-                    },
-                    icon: Icon(Icons.settings, size: 20),
-                    label: Text(l10n.settings),
-                    style: TextButton.styleFrom(foregroundColor: theme.textSecondaryColor),
+                ),
+                SizedBox(height: compact ? 14 : 24),
+
+                // Track title, artist, and inline reactions / share
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            status.track.title,
+                            style: theme.displayStyle(
+                              fontSize: compact ? 20 : 22,
+                              fontWeight: FontWeight.w700,
+                              height: 1.18,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (status.track.artist.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              status.track.artist,
+                              style: theme.bodyStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w500,
+                                color: theme.textSecondaryColor,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: l10n.share,
+                      onPressed: () => _showShareMenu(theme, status),
+                      icon: Icon(
+                        Icons.ios_share_rounded,
+                        color: theme.textSecondaryColor,
+                        size: 20,
+                      ),
+                      constraints:
+                          const BoxConstraints(minWidth: 38, minHeight: 38),
+                      padding: EdgeInsets.zero,
+                    ),
+                    IconButton(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        setState(() {
+                          _isDisliked = !_isDisliked;
+                          if (_isDisliked) _isLiked = false;
+                        });
+                        _runAction(
+                          () => ref.read(musicApiServiceProvider).dislike(),
+                        );
+                      },
+                      icon: Icon(
+                        _isDisliked
+                            ? Icons.thumb_down_rounded
+                            : Icons.thumb_down_outlined,
+                        color: _isDisliked
+                            ? theme.errorColor
+                            : theme.textSecondaryColor,
+                        size: 20,
+                      ),
+                      constraints:
+                          const BoxConstraints(minWidth: 38, minHeight: 38),
+                      padding: EdgeInsets.zero,
+                    ),
+                    IconButton(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        setState(() {
+                          _isLiked = !_isLiked;
+                          if (_isLiked) _isDisliked = false;
+                        });
+                        _runAction(
+                          () => ref.read(musicApiServiceProvider).like(),
+                        );
+                      },
+                      icon: Icon(
+                        _isLiked
+                            ? Icons.thumb_up_rounded
+                            : Icons.thumb_up_outlined,
+                        color: _isLiked
+                            ? theme.primaryColor
+                            : theme.textSecondaryColor,
+                        size: 20,
+                      ),
+                      constraints:
+                          const BoxConstraints(minWidth: 38, minHeight: 38),
+                      padding: EdgeInsets.zero,
+                    ),
+                  ],
+                ),
+                SizedBox(height: compact ? 10 : 16),
+
+                // Tactile waveform scrubber + tabular timecodes
+                WaveformProgressBar(
+                  progress: status.progress,
+                  isPlaying: isPlaying,
+                  activeColor: theme.primaryColor,
+                  inactiveColor:
+                      theme.textSecondaryColor.withValues(alpha: 0.22),
+                  height: compact ? 30 : 36,
+                  onDragProgressChanged: (pct) {
+                    setState(() => _scrubProgress = pct);
+                  },
+                  onSeek: (percentage) {
+                    final posMs = (status.track.durationMs * percentage).round();
+                    _runAction(
+                      () => ref.read(musicApiServiceProvider).seekTo(posMs),
+                    );
+                  },
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      _formatTime(displayedElapsedSeconds),
+                      style: theme.tabularStyle(
+                        fontSize: 12,
+                        color: _scrubProgress != null
+                            ? theme.primaryColor
+                            : theme.textSecondaryColor,
+                      ),
+                    ),
+                    Text(
+                      _formatTime(status.totalSeconds),
+                      style: theme.tabularStyle(
+                        fontSize: 12,
+                        color: theme.textSecondaryColor,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: compact ? 12 : 18),
+
+                // Primary transport deck
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: compact ? 10 : 14,
                   ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+                  decoration: BoxDecoration(
+                    color: theme.cardColor,
+                    borderRadius: BorderRadius.circular(32),
+                    border: Border.all(color: theme.cardBorderColor),
+                    boxShadow: theme.cardShadow,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      IconButton(
+                        tooltip: l10n.shuffle,
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          ref.read(shuffleProvider.notifier).state = !isShuffle;
+                          _runAction(
+                            () => ref
+                                .read(musicApiServiceProvider)
+                                .toggleShuffle(),
+                          );
+                        },
+                        icon: Icon(
+                          Icons.shuffle_rounded,
+                          color: isShuffle
+                              ? theme.primaryColor
+                              : theme.textSecondaryColor,
+                          size: 22,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          _runAction(
+                            () => ref
+                                .read(musicApiServiceProvider)
+                                .sendControl('previous'),
+                          );
+                        },
+                        icon: Icon(
+                          Icons.skip_previous_rounded,
+                          color: theme.textPrimaryColor,
+                          size: 32,
+                        ),
+                      ),
+                      Material(
+                        color: theme.playButtonBg,
+                        shape: const CircleBorder(),
+                        elevation: 4,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            HapticFeedback.mediumImpact();
+                            final action = isPlaying ? 'pause' : 'play';
+                            _runAction(
+                              () => ref
+                                  .read(musicApiServiceProvider)
+                                  .sendControl(action),
+                            );
+                          },
+                          child: SizedBox(
+                            width: compact ? 60 : 68,
+                            height: compact ? 60 : 68,
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 180),
+                              child: Icon(
+                                isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                key: ValueKey(isPlaying),
+                                color: theme.playButtonFg,
+                                size: compact ? 32 : 36,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          _runAction(
+                            () => ref
+                                .read(musicApiServiceProvider)
+                                .sendControl('next'),
+                          );
+                        },
+                        icon: Icon(
+                          Icons.skip_next_rounded,
+                          color: theme.textPrimaryColor,
+                          size: 32,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: l10n.volume,
+                        onPressed: () => _showVolumeSheet(context, theme),
+                        icon: Icon(
+                          isMuted || volumeValue == 0
+                              ? Icons.volume_off_rounded
+                              : (volumeValue < 50
+                                  ? Icons.volume_down_rounded
+                                  : Icons.volume_up_rounded),
+                          color: isMuted
+                              ? theme.errorColor
+                              : theme.textSecondaryColor,
+                          size: 22,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: compact ? 8 : 12),
 
-  Widget _buildLoadingState(ThemeConfig theme, AppLocalizations l10n) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          CircularProgressIndicator(
-            valueColor: AlwaysStoppedAnimation(theme.primaryColor),
-            strokeWidth: 3,
-          ),
-          SizedBox(height: 24),
-          Text(l10n.connecting, style: TextStyle(color: theme.textSecondaryColor, fontSize: 16)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMainContent(MediaStatus status, double volumeValue, ThemeConfig theme) {
-    final trackId = '${status.track.title}_${status.track.artist}';
-    if (_currentTrackId != trackId) {
-      _currentTrackId = trackId;
-      _isLiked = false;
-      _isDisliked = false;
-      // Pull the real like/dislike state for the new track from the server.
-      if (status.track.title.isNotEmpty) {
-        _syncLikeState(trackId);
-      }
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      child: Column(
-        children: [
-          _buildHeader(theme, status),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _buildAlbumArt(status, theme),
-                const SizedBox(height: 20),
-                _buildTrackInfo(status, theme),
-                const SizedBox(height: 20),
-                _buildProgressWithLikes(status, theme),
-                const SizedBox(height: 24),
-                _buildGlassControls(status, theme),
+                // Subtle utility strip: -10s / volume readout / +10s
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _MiniChipButton(
+                      icon: Icons.replay_10_rounded,
+                      label: '-10s',
+                      theme: theme,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        _runAction(
+                          () => ref.read(musicApiServiceProvider).goBack(10),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 12),
+                    _MiniChipButton(
+                      icon: isMuted
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                      label: isMuted ? l10n.mute : '${volumeValue.round()}%',
+                      theme: theme,
+                      onTap: () => _showVolumeSheet(context, theme),
+                    ),
+                    const SizedBox(width: 12),
+                    _MiniChipButton(
+                      icon: Icons.forward_10_rounded,
+                      label: '+10s',
+                      theme: theme,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        _runAction(
+                          () => ref.read(musicApiServiceProvider).goForward(10),
+                        );
+                      },
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildHeader(ThemeConfig theme, MediaStatus status) {
-    final l10n = AppLocalizations.of(context)!;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Row(
-          children: [
-            Icon(Icons.music_note, color: theme.primaryColor, size: 24),
-            SizedBox(width: 8),
-            Text(
-              l10n.nowPlaying,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: theme.textPrimaryColor.withValues(alpha: 0.9),
-              ),
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            // Search
-            IconButton(
-              icon: Icon(Icons.search, color: theme.textSecondaryColor, size: 22),
-              onPressed: () {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchScreen()));
-              },
-              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-              padding: EdgeInsets.zero,
-            ),
-            // Queue
-            IconButton(
-              icon: Icon(Icons.queue_music, color: theme.textSecondaryColor, size: 22),
-              onPressed: () {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const QueueScreen()));
-              },
-              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-              padding: EdgeInsets.zero,
-            ),
-            // More menu (share, volume, settings)
-            PopupMenuButton<String>(
-              icon: Icon(Icons.more_vert, color: theme.textSecondaryColor, size: 22),
-              color: theme.overlayBackgroundColor,
-              elevation: 8,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              onSelected: (value) {
-                switch (value) {
-                  case 'share':
-                    _showShareMenu(context, theme, status);
-                    break;
-                  case 'volume':
-                    _syncVolume();
-                    _showVolumeOverlay(context, theme);
-                    break;
-                  case 'settings':
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-                    break;
-                }
-              },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: 'share',
-                  child: Row(
-                    children: [
-                      Icon(Icons.share, color: theme.textSecondaryColor, size: 20),
-                      const SizedBox(width: 12),
-                      Text(l10n.share, style: TextStyle(color: theme.textPrimaryColor)),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'volume',
-                  child: Row(
-                    children: [
-                      Icon(Icons.volume_up, color: theme.textSecondaryColor, size: 20),
-                      const SizedBox(width: 12),
-                      Text(l10n.volume, style: TextStyle(color: theme.textPrimaryColor)),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'settings',
-                  child: Row(
-                    children: [
-                      Icon(Icons.settings, color: theme.textSecondaryColor, size: 20),
-                      const SizedBox(width: 12),
-                      Text(l10n.settings, style: TextStyle(color: theme.textPrimaryColor)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  void _showShareMenu(BuildContext ctx, ThemeConfig theme, MediaStatus status) {
-    final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: theme.overlayBackgroundColor,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border.all(color: theme.primaryColor.withValues(alpha: 0.3)),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Handle indicator
-            Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: 20),
-              decoration: BoxDecoration(
-                color: theme.textSecondaryColor.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            ListTile(
-              leading: Icon(Icons.share, color: theme.primaryColor),
-              title: Text(l10n.share, style: TextStyle(color: theme.textPrimaryColor, fontWeight: FontWeight.w500)),
-              onTap: () {
-                Navigator.pop(ctx);
-                ShareHelper.shareTrack(
-                  status.track,
-                  l10n.shareText(status.track.title, status.track.artist),
-                );
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.camera_alt, color: theme.primaryColor),
-              title: Text(l10n.shareStory, style: TextStyle(color: theme.textPrimaryColor, fontWeight: FontWeight.w500)),
-              onTap: () {
-                Navigator.pop(ctx);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => StoryPreviewScreen(track: status.track, theme: theme),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAlbumArt(MediaStatus status, ThemeConfig theme) {
-    final isPlaying = status.state == PlaybackState.playing;
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        // Floating particles behind album art
-        if (isPlaying)
-          SizedBox(
-            width: 320,
-            height: 320,
-            child: FloatingParticles(
-              isPlaying: isPlaying,
-              color: theme.primaryColor,
-              size: 320,
-            ),
-          ),
-        // Album art with animated transition
-        Container(
-          width: 280,
-          height: 280,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(40),
-            boxShadow: [
-              BoxShadow(
-                color: theme.primaryColor.withValues(alpha: 0.3),
-                blurRadius: 60,
-                spreadRadius: 10,
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(40),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 500),
-              child: status.track.albumArtUrl != null
-                  ? Image.network(
-                      status.track.albumArtUrl!,
-                      key: ValueKey(status.track.albumArtUrl),
-                      fit: BoxFit.cover,
-                      width: 280,
-                      height: 280,
-                      errorBuilder: (_, __, ___) => _buildPlaceholderArt(theme),
-                    )
-                  : _buildPlaceholderArt(theme),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPlaceholderArt(ThemeConfig theme) {
+  Widget _buildPlaceholderArt(ThemeConfig theme, double size) {
     return Container(
-      width: 280,
-      height: 280,
-      color: Color(0xFF1A1535),
+      width: size,
+      height: size,
+      color: theme.surfaceColor,
       child: Icon(
         Icons.music_note_rounded,
-        size: 100,
-        color: theme.primaryColor.withValues(alpha: 0.5),
+        size: size * 0.34,
+        color: theme.primaryColor.withValues(alpha: 0.45),
       ),
     );
   }
+}
 
-  Widget _buildTrackInfo(MediaStatus status, ThemeConfig theme) {
-    return Column(
-      children: [
-        if (status.track.title.isNotEmpty)
-          Text(
-            status.track.title,
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: theme.textPrimaryColor),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-          ),
-        if (status.track.artist.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(
-            status.track.artist,
-            style: TextStyle(fontSize: 15, color: theme.primaryColor, fontWeight: FontWeight.w500),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ],
-    );
-  }
+class _TopIconButton extends StatelessWidget {
+  final IconData icon;
+  final ThemeConfig theme;
+  final VoidCallback onPressed;
 
-  Widget _buildProgressWithLikes(MediaStatus status, ThemeConfig theme) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Column(
-        children: [
-          // Waveform progress bar
-          WaveformProgressBar(
-            progress: status.progress,
-            isPlaying: status.state == PlaybackState.playing,
-            activeColor: theme.primaryColor,
-            inactiveColor: theme.textSecondaryColor.withValues(alpha: 0.2),
-            height: 32,
-            onSeek: (percentage) {
-              final positionMs = (status.track.durationMs * percentage).round();
-              ref.read(musicApiServiceProvider).seekTo(positionMs);
-            },
-          ),
-          const SizedBox(height: 8),
-          // Time + like/dislike row
-          Row(
-            children: [
-              IconButton(
-                onPressed: () {
-                  final wasDisliked = _isDisliked;
-                  setState(() {
-                    if (_isDisliked) {
-                      _isDisliked = false;
-                    } else {
-                      _isDisliked = true;
-                      _isLiked = false;
-                    }
-                  });
-                  if (!wasDisliked) ref.read(musicApiServiceProvider).dislike();
-                },
-                icon: Icon(
-                  _isDisliked ? Icons.thumb_down : Icons.thumb_down_outlined,
-                  color: _isDisliked ? Color(0xFFFF0080) : theme.textSecondaryColor,
-                  size: 22,
-                ),
-              ),
-              Text(
-                _formatTime(status.elapsedSeconds),
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: theme.textSecondaryColor.withValues(alpha: 0.8),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                _formatTime(status.totalSeconds),
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: theme.textSecondaryColor.withValues(alpha: 0.8),
-                ),
-              ),
-              IconButton(
-                onPressed: () {
-                  final wasLiked = _isLiked;
-                  setState(() {
-                    if (_isLiked) {
-                      _isLiked = false;
-                    } else {
-                      _isLiked = true;
-                      _isDisliked = false;
-                    }
-                  });
-                  if (!wasLiked) ref.read(musicApiServiceProvider).like();
-                },
-                icon: Icon(
-                  _isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
-                  color: _isLiked ? Color(0xFF00F5FF) : theme.textSecondaryColor,
-                  size: 22,
-                ),
-              ),
-            ],
-          ),
-        ],
+  const _TopIconButton({
+    required this.icon,
+    required this.theme,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: theme.cardColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: theme.cardBorderColor),
+      ),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(14),
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Icon(icon, color: theme.textPrimaryColor, size: 20),
+        ),
       ),
     );
   }
+}
 
-  Widget _buildGlassControls(MediaStatus status, ThemeConfig theme) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(48),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            borderRadius: BorderRadius.circular(48),
-            border: Border.all(color: theme.cardBorderColor, width: 1),
-          ),
+class _MiniChipButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final ThemeConfig theme;
+  final VoidCallback onTap;
+
+  const _MiniChipButton({
+    required this.icon,
+    required this.label,
+    required this.theme,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                onPressed: () => ref.read(musicApiServiceProvider).goBack(10),
-                icon: Icon(Icons.replay_10, color: theme.textSecondaryColor, size: 28),
-              ),
-              IconButton(
-                onPressed: () => ref.read(musicApiServiceProvider).sendControl('previous'),
-                icon: Icon(Icons.skip_previous, color: theme.textPrimaryColor.withValues(alpha: 0.8), size: 32),
-              ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  HapticFeedback.mediumImpact();
-                  final action = status.state == PlaybackState.playing ? 'pause' : 'play';
-                  ref.read(musicApiServiceProvider).sendControl(action);
-                },
-                child: Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 20)],
-                  ),
-                  child: Icon(
-                    status.state == PlaybackState.playing ? Icons.pause : Icons.play_arrow,
-                    color: Colors.black,
-                    size: 36,
-                  ),
+              Icon(icon, size: 16, color: theme.textSecondaryColor),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: theme.tabularStyle(
+                  fontSize: 12,
+                  color: theme.textSecondaryColor,
                 ),
-              ),
-              IconButton(
-                onPressed: () => ref.read(musicApiServiceProvider).sendControl('next'),
-                icon: Icon(Icons.skip_next, color: theme.textPrimaryColor.withValues(alpha: 0.8), size: 32),
-              ),
-              IconButton(
-                onPressed: () => ref.read(musicApiServiceProvider).goForward(10),
-                icon: Icon(Icons.forward_10, color: theme.textSecondaryColor, size: 28),
               ),
             ],
           ),

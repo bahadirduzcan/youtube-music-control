@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:ui';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
+
 import 'package:controlapp/l10n/app_localizations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/music_providers.dart';
 import '../utils/theme_config.dart';
@@ -27,9 +27,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void initState() {
     super.initState();
-    // Auto-focus the search field
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNode.requestFocus();
+      if (mounted) _focusNode.requestFocus();
     });
   }
 
@@ -48,11 +47,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         _results = [];
         _hasSearched = false;
         _isLoading = false;
+        _lastError = null;
       });
       return;
     }
     setState(() => _isLoading = true);
-    _debounceTimer = Timer(const Duration(milliseconds: 500), () {
+    _debounceTimer = Timer(const Duration(milliseconds: 450), () {
       _performSearch(query.trim());
     });
   }
@@ -68,14 +68,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       final response = await ref.read(musicApiServiceProvider).search(query);
       if (!mounted) return;
       final items = _parseSearchResults(response);
-      debugPrint('Search keys: ${response.keys.toList()}, parsed: ${items.length}');
       setState(() {
         _results = items;
         _isLoading = false;
         _hasSearched = true;
       });
     } catch (e) {
-      debugPrint('Search error: $e');
       if (!mounted) return;
       setState(() {
         _results = [];
@@ -86,16 +84,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
-  List<Map<String, dynamic>> _parseSearchResults(Map<String, dynamic> response) {
-    final List<Map<String, dynamic>> parsed = [];
+  List<Map<String, dynamic>> _parseSearchResults(
+      Map<String, dynamic> response) {
+    final parsed = <Map<String, dynamic>>[];
     try {
-      // First, try to unwrap YouTube Music internal renderer structures
       final unwrapped = _unwrapRendererItems(response);
       if (unwrapped.isNotEmpty) {
         for (final item in unwrapped) {
-          // Pre-extracted items (from musicCardShelfRenderer) already have flat fields
           if (item['_isTopResult'] == true) {
-            if (item['videoId'] != null && (item['title'] as String?)?.isNotEmpty == true) {
+            if (item['videoId'] != null &&
+                (item['title'] as String?)?.isNotEmpty == true) {
               parsed.add({
                 'title': item['title'] ?? '',
                 'artist': item['artist'] ?? '',
@@ -112,14 +110,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         if (parsed.isNotEmpty) return parsed;
       }
 
-      // Fallback: Collect ALL lists of maps found anywhere in the response
       final allLists = <List<dynamic>>[];
       _collectAllLists(response, allLists, 0);
 
-      // Use the list with the highest score (containing videoId/title items)
       List<dynamic>? bestList;
       int bestScore = 0;
-
       for (final list in allLists) {
         int score = 0;
         for (final item in list) {
@@ -127,7 +122,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             if (_deepFind(item, 'videoId') != null) score += 10;
             if (item.containsKey('videoId')) score += 10;
             if (item.containsKey('title')) score += 5;
-            if (item.containsKey('artist') || item.containsKey('author')) score += 3;
+            if (item.containsKey('artist') || item.containsKey('author')) {
+              score += 3;
+            }
           }
         }
         if (score > bestScore) {
@@ -149,13 +146,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return parsed;
   }
 
-  /// Unwrap YouTube Music internal renderer structures
-  /// Handles formats like musicShelfRenderer > contents > musicResponsiveListItemRenderer
-  List<Map<String, dynamic>> _unwrapRendererItems(Map<String, dynamic> response) {
+  List<Map<String, dynamic>> _unwrapRendererItems(
+      Map<String, dynamic> response) {
     final items = <Map<String, dynamic>>[];
 
-    // Try direct results/content arrays
-    for (final key in ['results', 'items', 'content', 'tracks', 'songs', 'videos']) {
+    for (final key in [
+      'results',
+      'items',
+      'content',
+      'tracks',
+      'songs',
+      'videos',
+    ]) {
       final val = response[key];
       if (val is List) {
         for (final item in val) {
@@ -165,12 +167,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       }
     }
 
-    // Try YouTube Music internal API structures
-    // Path: contents > tabbedSearchResultsRenderer > tabs[0] (selected) > tabRenderer > content > sectionListRenderer > contents
     try {
       final tabs = response['contents']?['tabbedSearchResultsRenderer']?['tabs'];
       if (tabs is List) {
-        // Find the selected tab (first tab = YT Music catalog)
         for (final tab in tabs) {
           if (tab is Map && tab['tabRenderer'] is Map) {
             final tabRenderer = tab['tabRenderer'] as Map;
@@ -183,28 +182,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       }
     } catch (_) {}
 
-    // Fallback: full recursive search
     if (items.isEmpty) {
       _extractFromSections(response, items);
     }
-
     return items;
   }
 
-  /// Extract items from YouTube Music section/shelf renderer structures
-  void _extractFromSections(dynamic json, List<Map<String, dynamic>> items, [int depth = 0]) {
+  void _extractFromSections(
+    dynamic json,
+    List<Map<String, dynamic>> items, [
+    int depth = 0,
+  ]) {
     if (depth > 15 || json == null) return;
 
     if (json is Map<String, dynamic>) {
-      // musicCardShelfRenderer is the "top result" card - extract it as an item
-      if (json.containsKey('musicCardShelfRenderer') && json['musicCardShelfRenderer'] is Map<String, dynamic>) {
+      if (json.containsKey('musicCardShelfRenderer') &&
+          json['musicCardShelfRenderer'] is Map<String, dynamic>) {
         final card = json['musicCardShelfRenderer'] as Map<String, dynamic>;
-        // Extract top result from musicCardShelfRenderer
-        final videoId = _deepFind(card['onTap'], 'videoId')
-            ?? _deepFind(card['title'], 'videoId');
+        final videoId = _deepFind(card['onTap'], 'videoId') ??
+            _deepFind(card['title'], 'videoId');
         if (videoId != null) {
           final title = _extractRunsText(card['title']);
-          // Parse subtitle: "Şarkı • Emre Fel ve Funktakl • 3:36"
           String? artist;
           String? duration;
           if (card['subtitle'] is Map) {
@@ -215,17 +213,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 if (run is Map) textParts.add(run['text']?.toString() ?? '');
               }
               final joined = textParts.join('');
-              // Split by " • " to get parts like ["Şarkı", "Emre Fel ve Funktakl", "3:36"]
               final parts = joined.split(' • ');
               if (parts.length >= 3) {
-                artist = parts[1]; // Second part is artist
-                duration = parts.last; // Last part is duration
+                artist = parts[1];
+                duration = parts.last;
               } else if (parts.length == 2) {
                 artist = parts[1];
               }
             }
           }
-          // Get thumbnail
           String? thumbnail;
           final thumbRenderer = card['thumbnail'];
           if (thumbRenderer is Map) {
@@ -246,27 +242,31 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             '_isTopResult': true,
           });
         }
-        // Also recurse into musicCardShelfRenderer's contents for YouTube videos
         _extractFromSections(card['contents'], items, depth + 1);
       }
 
-      // If this map IS a renderer item with extractable data, unwrap it
       for (final rendererKey in [
         'musicResponsiveListItemRenderer',
         'playlistPanelVideoRenderer',
         'musicTwoRowItemRenderer',
         'musicCardRenderer',
       ]) {
-        if (json.containsKey(rendererKey) && json[rendererKey] is Map<String, dynamic>) {
+        if (json.containsKey(rendererKey) &&
+            json[rendererKey] is Map<String, dynamic>) {
           items.add(json[rendererKey] as Map<String, dynamic>);
         }
       }
 
-      // Recurse into known container keys
       for (final containerKey in [
-        'contents', 'content', 'items', 'tabs', 'tabRenderer',
-        'sectionListRenderer', 'musicShelfRenderer',
-        'tabbedSearchResultsRenderer', 'itemSectionRenderer',
+        'contents',
+        'content',
+        'items',
+        'tabs',
+        'tabRenderer',
+        'sectionListRenderer',
+        'musicShelfRenderer',
+        'tabbedSearchResultsRenderer',
+        'itemSectionRenderer',
         'gridRenderer',
       ]) {
         if (json.containsKey(containerKey)) {
@@ -280,14 +280,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
-  /// Recursively collect all List<Map> from the JSON tree
   void _collectAllLists(dynamic json, List<List<dynamic>> results, int depth) {
     if (depth > 10) return;
 
     if (json is List && json.isNotEmpty && json.first is Map) {
       results.add(json);
     }
-
     if (json is Map) {
       for (final value in json.values) {
         _collectAllLists(value, results, depth + 1);
@@ -299,7 +297,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
-  /// Recursively find a value by key in a nested JSON structure
   String? _deepFind(dynamic json, String key, [int depth = 0]) {
     if (depth > 8) return null;
     if (json is Map) {
@@ -319,13 +316,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return null;
   }
 
-  /// Extract text from YouTube Music's runs format: {runs: [{text: "..."}]}
   String? _extractRunsText(dynamic data) {
     if (data is String) return data;
     if (data is Map) {
       if (data['runs'] is List) {
         final runs = data['runs'] as List;
-        return runs.whereType<Map>().map((r) => r['text']?.toString() ?? '').join('');
+        return runs
+            .whereType<Map>()
+            .map((r) => r['text']?.toString() ?? '')
+            .join('');
       }
       if (data['text'] is String) return data['text'] as String;
     }
@@ -340,65 +339,65 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     String? duration;
 
     try {
-      // VideoId - check multiple locations
-      videoId = item['videoId']?.toString()
-          ?? item['id']?.toString()
-          ?? (item['playlistItemData'] is Map ? (item['playlistItemData'] as Map)['videoId']?.toString() : null)
-          ?? _deepFind(item['overlay'], 'videoId')
-          ?? _deepFind(item['navigationEndpoint'], 'videoId');
+      videoId = item['videoId']?.toString() ??
+          item['id']?.toString() ??
+          (item['playlistItemData'] is Map
+              ? (item['playlistItemData'] as Map)['videoId']?.toString()
+              : null) ??
+          _deepFind(item['overlay'], 'videoId') ??
+          _deepFind(item['navigationEndpoint'], 'videoId');
 
-      // Title - multiple formats
-      title = _extractRunsText(item['title'])
-          ?? (item['name'] is String ? item['name'] as String : null);
+      title = _extractRunsText(item['title']) ??
+          (item['name'] is String ? item['name'] as String : null);
 
-      // If title is in flexColumns (YouTube Music internal format)
       if (title == null && item['flexColumns'] is List) {
         final cols = item['flexColumns'] as List;
         if (cols.isNotEmpty && cols[0] is Map) {
-          final renderer = (cols[0] as Map)['musicResponsiveListItemFlexColumnRenderer'];
+          final renderer =
+              (cols[0] as Map)['musicResponsiveListItemFlexColumnRenderer'];
           if (renderer is Map) {
             title = _extractRunsText(renderer['text']);
           }
         }
       }
 
-      // Artist - multiple formats
-      artist = (item['artist'] is String ? item['artist'] as String : null)
-          ?? (item['author'] is String ? item['author'] as String : null)
-          ?? _extractRunsText(item['longBylineText'])
-          ?? _extractRunsText(item['shortBylineText']);
+      artist = (item['artist'] is String ? item['artist'] as String : null) ??
+          (item['author'] is String ? item['author'] as String : null) ??
+          _extractRunsText(item['longBylineText']) ??
+          _extractRunsText(item['shortBylineText']);
 
-      // Artist from flexColumns (second column has format: "Type • Artist • Views/Duration")
       if (artist == null && item['flexColumns'] is List) {
         final cols = item['flexColumns'] as List;
         if (cols.length > 1 && cols[1] is Map) {
-          final renderer = (cols[1] as Map)['musicResponsiveListItemFlexColumnRenderer'];
+          final renderer =
+              (cols[1] as Map)['musicResponsiveListItemFlexColumnRenderer'];
           if (renderer is Map && renderer['text'] is Map) {
             final runs = (renderer['text'] as Map)['runs'];
             if (runs is List) {
-              // Find artist: the run with a browseEndpoint pointing to an artist/channel page
               for (final run in runs) {
                 if (run is! Map) continue;
                 final nav = run['navigationEndpoint'];
                 if (nav is Map && nav['browseEndpoint'] is Map) {
-                  final pageType = _deepFind(nav['browseEndpoint'], 'pageType');
-                  if (pageType != null && (pageType.contains('ARTIST') || pageType.contains('CHANNEL'))) {
+                  final pageType =
+                      _deepFind(nav['browseEndpoint'], 'pageType');
+                  if (pageType != null &&
+                      (pageType.contains('ARTIST') ||
+                          pageType.contains('CHANNEL'))) {
                     artist = run['text']?.toString();
                     break;
                   }
                 }
               }
-              // Fallback: parse "Type • Artist • ..." pattern
               if (artist == null) {
-                final texts = runs.whereType<Map>().map((r) => r['text']?.toString() ?? '').toList();
-                final joined = texts.join('');
-                final parts = joined.split(' • ');
-                // Second part is typically the artist (first is type like "Şarkı", "Video")
+                final texts = runs
+                    .whereType<Map>()
+                    .map((r) => r['text']?.toString() ?? '')
+                    .toList();
+                final parts = texts.join('').split(' • ');
                 if (parts.length >= 2) {
                   artist = parts[1];
                 }
               }
-              // Extract duration from runs (last text matching time pattern like "3:36")
               for (final run in runs.reversed) {
                 if (run is! Map) continue;
                 final text = run['text']?.toString() ?? '';
@@ -412,24 +411,26 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         }
       }
 
-      // Artist from artists array
       if (artist == null && item['artists'] is List) {
         final artists = item['artists'] as List;
         if (artists.isNotEmpty) {
           artist = artists[0] is String
               ? artists[0] as String
-              : (artists[0] is Map ? (artists[0]['name'] ?? artists[0]['text'])?.toString() : null);
+              : (artists[0] is Map
+                  ? (artists[0]['name'] ?? artists[0]['text'])?.toString()
+                  : null);
         }
       }
 
-      // Thumbnail - multiple formats
       if (item['thumbnail'] is String) {
         thumbnail = item['thumbnail'] as String;
       } else if (item['thumbnail'] is Map) {
         final thumbData = item['thumbnail'] as Map;
         if (thumbData['thumbnails'] is List) {
           final thumbs = thumbData['thumbnails'] as List;
-          if (thumbs.isNotEmpty) thumbnail = (thumbs.last as Map)['url']?.toString();
+          if (thumbs.isNotEmpty) {
+            thumbnail = (thumbs.last as Map)['url']?.toString();
+          }
         } else if (thumbData['musicThumbnailRenderer'] is Map) {
           final renderer = thumbData['musicThumbnailRenderer'] as Map;
           if (renderer['thumbnail'] is Map) {
@@ -443,29 +444,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         }
       } else if (item['thumbnails'] is List) {
         final thumbs = item['thumbnails'] as List;
-        if (thumbs.isNotEmpty && thumbs.last is Map) thumbnail = (thumbs.last as Map)['url']?.toString();
+        if (thumbs.isNotEmpty && thumbs.last is Map) {
+          thumbnail = (thumbs.last as Map)['url']?.toString();
+        }
       }
 
-      // Duration - multiple formats
-      duration = _extractRunsText(item['lengthText']);
+      duration ??= _extractRunsText(item['lengthText']);
       if (duration == null && item['duration'] is String) {
         duration = item['duration'] as String;
       } else if (duration == null && item['duration_seconds'] is num) {
         final secs = (item['duration_seconds'] as num).toInt();
         duration = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
       }
-      // Duration from fixedColumns (YouTube Music internal)
       if (duration == null && item['fixedColumns'] is List) {
         final cols = item['fixedColumns'] as List;
         if (cols.isNotEmpty && cols[0] is Map) {
-          final renderer = (cols[0] as Map)['musicResponsiveListItemFixedColumnRenderer'];
+          final renderer =
+              (cols[0] as Map)['musicResponsiveListItemFixedColumnRenderer'];
           if (renderer is Map) {
             duration = _extractRunsText(renderer['text']);
           }
         }
       }
 
-      if ((title == null || title.trim().isEmpty) && videoId == null) return null;
+      if ((title == null || title.trim().isEmpty) && videoId == null) {
+        return null;
+      }
 
       return {
         'title': title ?? '',
@@ -480,30 +484,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Future<void> _playNow(String videoId, String title, ThemeConfig theme) async {
+    HapticFeedback.lightImpact();
     final l10n = AppLocalizations.of(context)!;
-    // Show loading feedback
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            SizedBox(
-              width: 16, height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(Colors.white)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                '${l10n.playing}: $title',
-                style: GoogleFonts.poppins(color: Colors.white, fontSize: 13),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: theme.primaryColor.withValues(alpha: 0.9),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      theme.buildSnackBar(
+        message: '${l10n.playing}: $title',
+        icon: Icons.play_arrow_rounded,
         duration: const Duration(seconds: 2),
       ),
     );
@@ -516,38 +502,36 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString(), style: GoogleFonts.poppins(color: Colors.white)),
-          backgroundColor: theme.errorColor,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        theme.buildSnackBar(
+          message: e.toString(),
+          icon: Icons.error_outline_rounded,
+          isError: true,
         ),
       );
     }
   }
 
   Future<void> _addToQueue(String videoId, ThemeConfig theme) async {
+    HapticFeedback.selectionClick();
     final l10n = AppLocalizations.of(context)!;
     try {
       await ref.read(musicApiServiceProvider).addToQueue(videoId);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.addedToQueue, style: GoogleFonts.poppins(color: Colors.white)),
-          backgroundColor: theme.primaryColor.withValues(alpha: 0.9),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        theme.buildSnackBar(
+          message: l10n.addedToQueue,
+          icon: Icons.playlist_add_check_rounded,
+          isSuccess: true,
           duration: const Duration(seconds: 2),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString(), style: GoogleFonts.poppins(color: Colors.white)),
-          backgroundColor: theme.errorColor,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        theme.buildSnackBar(
+          message: e.toString(),
+          icon: Icons.error_outline_rounded,
+          isError: true,
         ),
       );
     }
@@ -566,7 +550,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: theme.backgroundGradient,
-            stops: const [0.0, 0.3, 0.6, 1.0],
+            stops: const [0.0, 0.35, 0.7, 1.0],
           ),
         ),
         child: SafeArea(
@@ -583,37 +567,51 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   Widget _buildSearchBar(ThemeConfig theme, AppLocalizations l10n) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 16, 16, 12),
+      padding: const EdgeInsets.fromLTRB(12, 12, 16, 12),
       child: Row(
         children: [
           IconButton(
-            icon: Icon(Icons.arrow_back, color: theme.textPrimaryColor),
+            icon: Icon(Icons.arrow_back_rounded, color: theme.textPrimaryColor),
             onPressed: () => Navigator.pop(context),
           ),
           const SizedBox(width: 4),
           Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                child: Container(
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _searchController,
+              builder: (context, value, _) {
+                return Container(
                   decoration: BoxDecoration(
                     color: theme.cardColor,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: theme.primaryColor.withValues(alpha: 0.2)),
+                    border: Border.all(color: theme.cardBorderColor),
                   ),
                   child: TextField(
                     controller: _searchController,
                     focusNode: _focusNode,
                     onChanged: _onSearchChanged,
-                    style: GoogleFonts.poppins(color: theme.textPrimaryColor, fontSize: 15),
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (q) {
+                      if (q.trim().isNotEmpty) _performSearch(q.trim());
+                    },
+                    style: theme.bodyStyle(fontSize: 15),
                     decoration: InputDecoration(
                       hintText: l10n.searchHint,
-                      hintStyle: GoogleFonts.poppins(color: theme.textSecondaryColor, fontSize: 15),
-                      prefixIcon: Icon(Icons.search, color: theme.primaryColor),
-                      suffixIcon: _searchController.text.isNotEmpty
+                      hintStyle: theme.bodyStyle(
+                        fontSize: 15,
+                        color: theme.textSecondaryColor,
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        color: theme.primaryColor,
+                        size: 20,
+                      ),
+                      suffixIcon: value.text.isNotEmpty
                           ? IconButton(
-                              icon: Icon(Icons.clear, color: theme.textSecondaryColor, size: 20),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                color: theme.textSecondaryColor,
+                                size: 20,
+                              ),
                               onPressed: () {
                                 _searchController.clear();
                                 _onSearchChanged('');
@@ -621,11 +619,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             )
                           : null,
                       border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 14,
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
         ],
@@ -636,23 +637,36 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _buildContent(ThemeConfig theme, AppLocalizations l10n) {
     if (_isLoading) {
       return Center(
-        child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(theme.primaryColor)),
+        child: CircularProgressIndicator(
+          strokeWidth: 2.8,
+          valueColor: AlwaysStoppedAnimation(theme.primaryColor),
+        ),
       );
     }
 
     if (_hasSearched && _results.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.search_off, size: 64, color: theme.textSecondaryColor.withValues(alpha: 0.5)),
-            const SizedBox(height: 16),
-            Text(
-              _lastError != null ? _lastError! : l10n.searchEmpty,
-              style: TextStyle(fontSize: 14, color: theme.textSecondaryColor),
-              textAlign: TextAlign.center,
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.search_off_rounded,
+                size: 54,
+                color: theme.textSecondaryColor.withValues(alpha: 0.45),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                _lastError ?? l10n.searchEmpty,
+                style: theme.bodyStyle(
+                  fontSize: 14.5,
+                  color: theme.textSecondaryColor,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -660,24 +674,40 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (!_hasSearched) {
       return Center(
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.music_note_rounded, size: 64, color: theme.primaryColor.withValues(alpha: 0.3)),
-            const SizedBox(height: 16),
-            Text(l10n.searchHint, style: TextStyle(fontSize: 16, color: theme.textSecondaryColor)),
+            Icon(
+              Icons.music_note_rounded,
+              size: 56,
+              color: theme.primaryColor.withValues(alpha: 0.3),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              l10n.searchHint,
+              style: theme.bodyStyle(
+                fontSize: 15,
+                color: theme.textSecondaryColor,
+              ),
+            ),
           ],
         ),
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       itemCount: _results.length,
-      itemBuilder: (context, index) => _buildResultItem(_results[index], theme, index),
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) =>
+          _buildResultItem(_results[index], theme, l10n),
     );
   }
 
-  Widget _buildResultItem(Map<String, dynamic> item, ThemeConfig theme, int index) {
+  Widget _buildResultItem(
+    Map<String, dynamic> item,
+    ThemeConfig theme,
+    AppLocalizations l10n,
+  ) {
     final title = item['title'] as String? ?? '';
     final artist = item['artist'] as String? ?? '';
     final thumbnail = item['thumbnail'] as String?;
@@ -686,110 +716,104 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
     if (title.trim().isEmpty) return const SizedBox.shrink();
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: videoId != null ? () => _playNow(videoId, title, theme) : null,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: theme.primaryColor.withValues(alpha: 0.15)),
-            ),
-            child: Row(
-              children: [
-                // Index number
-                SizedBox(
-                  width: 28,
-                  child: Text(
-                    '${index + 1}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: theme.primaryColor.withValues(alpha: 0.6),
-                    ),
-                    textAlign: TextAlign.center,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: videoId != null ? () => _playNow(videoId, title, theme) : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: theme.cardBorderColor),
+          ),
+          child: Row(
+            children: [
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: (thumbnail != null && thumbnail.isNotEmpty)
+                        ? Image.network(
+                            thumbnail,
+                            width: 52,
+                            height: 52,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) =>
+                                _buildPlaceholder(theme),
+                          )
+                        : _buildPlaceholder(theme),
                   ),
-                ),
-                // Thumbnail with play overlay
-                Stack(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: (thumbnail != null && thumbnail.isNotEmpty)
-                          ? Image.network(
-                              thumbnail,
-                              width: 52,
-                              height: 52,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => _buildPlaceholder(theme),
-                            )
-                          : _buildPlaceholder(theme),
-                    ),
-                    // Play icon overlay
-                    Positioned.fill(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
-                          color: Colors.black.withValues(alpha: 0.3),
-                        ),
-                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 24),
+                  Positioned.fill(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        color: Colors.black.withValues(alpha: 0.25),
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 24,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(width: 12),
-                // Track info
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                  ),
+                ],
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.bodyStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (artist.trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
                       Text(
-                        title,
-                        style: GoogleFonts.poppins(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: theme.textPrimaryColor,
+                        artist,
+                        style: theme.bodyStyle(
+                          fontSize: 12.5,
+                          color: theme.textSecondaryColor,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      if (artist.trim().isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          artist,
-                          style: GoogleFonts.poppins(fontSize: 12, color: theme.textSecondaryColor),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
                     ],
-                  ),
+                  ],
                 ),
-                // Duration
-                if (duration != null && duration.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Text(
-                      duration,
-                      style: TextStyle(fontSize: 12, color: theme.textSecondaryColor.withValues(alpha: 0.7)),
+              ),
+              if (duration != null && duration.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Text(
+                    duration,
+                    style: theme.tabularStyle(
+                      fontSize: 12,
+                      color: theme.textSecondaryColor,
                     ),
                   ),
-                // Add to queue
-                if (videoId != null)
-                  IconButton(
-                    icon: Icon(Icons.playlist_add, color: theme.primaryColor, size: 22),
-                    onPressed: () => _addToQueue(videoId, theme),
-                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                    padding: EdgeInsets.zero,
-                    visualDensity: VisualDensity.compact,
+                ),
+              if (videoId != null)
+                IconButton(
+                  tooltip: l10n.addToQueue,
+                  icon: Icon(
+                    Icons.playlist_add_rounded,
+                    color: theme.primaryColor,
+                    size: 22,
                   ),
-              ],
-            ),
+                  onPressed: () => _addToQueue(videoId, theme),
+                  constraints:
+                      const BoxConstraints(minWidth: 38, minHeight: 38),
+                  padding: EdgeInsets.zero,
+                ),
+            ],
           ),
         ),
       ),
@@ -801,10 +825,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       width: 52,
       height: 52,
       decoration: BoxDecoration(
-        color: theme.primaryColor.withValues(alpha: 0.1),
+        color: theme.inputFillColor,
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Icon(Icons.music_note, color: theme.primaryColor.withValues(alpha: 0.5), size: 24),
+      child: Icon(
+        Icons.music_note_rounded,
+        color: theme.primaryColor.withValues(alpha: 0.5),
+        size: 24,
+      ),
     );
   }
 }

@@ -1,7 +1,7 @@
-import 'dart:ui';
+import 'package:controlapp/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../../providers/music_providers.dart';
 import '../utils/theme_config.dart';
@@ -32,18 +32,79 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
 
     try {
       final queueInfo = await ref.read(musicApiServiceProvider).getQueue();
-      if (mounted) {
-        setState(() {
-          _queueData = queueInfo;
-          _isLoading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _queueData = queueInfo;
+        _isLoading = false;
+      });
     } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> _parseQueueItems() {
+    final queueItems = <Map<String, dynamic>>[];
+    if (_queueData == null || !_queueData!.containsKey('items')) {
+      return queueItems;
+    }
+    try {
+      final items = _queueData!['items'];
+      if (items is! List) return queueItems;
+      for (int i = 0; i < items.length; i++) {
+        final item = items[i];
+        if (item is! Map) continue;
+        Map<String, dynamic>? renderer;
+        if (item.containsKey('playlistPanelVideoWrapperRenderer') &&
+            item['playlistPanelVideoWrapperRenderer'] is Map) {
+          final wrapper = item['playlistPanelVideoWrapperRenderer'] as Map;
+          if (wrapper['primaryRenderer'] is Map) {
+            final primary = wrapper['primaryRenderer'] as Map;
+            if (primary['playlistPanelVideoRenderer'] is Map) {
+              renderer = Map<String, dynamic>.from(
+                primary['playlistPanelVideoRenderer'] as Map,
+              );
+            }
+          }
+        } else if (item['playlistPanelVideoRenderer'] is Map) {
+          renderer = Map<String, dynamic>.from(
+            item['playlistPanelVideoRenderer'] as Map,
+          );
+        }
+        if (renderer != null) {
+          renderer['_queueIndex'] = i;
+          queueItems.add(renderer);
+        }
+      }
+    } catch (_) {
+      return const [];
+    }
+    return queueItems;
+  }
+
+  Future<void> _onQueueItemTap(
+    int queueIndex,
+    ThemeConfig theme,
+    AppLocalizations l10n,
+  ) async {
+    HapticFeedback.selectionClick();
+    try {
+      await ref.read(musicApiServiceProvider).setQueueIndex(queueIndex);
       if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _isLoading = false;
-        });
+        _loadQueue();
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          theme.buildSnackBar(
+            message: l10n.failedToPlaySong,
+            icon: Icons.error_outline_rounded,
+            isError: true,
+          ),
+        );
       }
     }
   }
@@ -52,6 +113,7 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
   Widget build(BuildContext context) {
     final currentTheme = ref.watch(themeProvider);
     final theme = ThemeConfig(currentTheme);
+    final l10n = AppLocalizations.of(context)!;
 
     return Scaffold(
       body: Container(
@@ -60,16 +122,14 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: theme.backgroundGradient,
-            stops: const [0.0, 0.3, 0.6, 1.0],
+            stops: const [0.0, 0.35, 0.7, 1.0],
           ),
         ),
         child: SafeArea(
           child: Column(
             children: [
-              _buildHeader(theme),
-              Expanded(
-                child: _buildContent(theme),
-              ),
+              _buildHeader(theme, l10n),
+              Expanded(child: _buildContent(theme, l10n)),
             ],
           ),
         ),
@@ -77,37 +137,35 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     );
   }
 
-  Widget _buildHeader(ThemeConfig theme) {
+  Widget _buildHeader(ThemeConfig theme, AppLocalizations l10n) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Row(
         children: [
           IconButton(
-            icon: Icon(Icons.arrow_back, color: theme.textPrimaryColor, size: 20),
+            icon: Icon(Icons.arrow_back_rounded, color: theme.textPrimaryColor),
             onPressed: () => Navigator.pop(context),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: EdgeInsets.zero,
           ),
-          SizedBox(width: 4),
-          Icon(Icons.queue_music, color: theme.primaryColor, size: 20),
-          SizedBox(width: 6),
+          const SizedBox(width: 4),
           Text(
-            'Up Next',
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-              color: theme.textPrimaryColor,
-            ),
+            l10n.upNext,
+            style: theme.displayStyle(fontSize: 21),
+          ),
+          const Spacer(),
+          IconButton(
+            icon: Icon(Icons.refresh_rounded, color: theme.textSecondaryColor),
+            onPressed: _isLoading ? null : _loadQueue,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildContent(ThemeConfig theme) {
+  Widget _buildContent(ThemeConfig theme, AppLocalizations l10n) {
     if (_isLoading) {
       return Center(
         child: CircularProgressIndicator(
+          strokeWidth: 2.8,
           valueColor: AlwaysStoppedAnimation(theme.primaryColor),
         ),
       );
@@ -116,137 +174,81 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     if (_error != null) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: Container(
-                padding: const EdgeInsets.all(32),
-                decoration: BoxDecoration(
-                  color: theme.cardColor,
-                  borderRadius: BorderRadius.circular(32),
-                  border: Border.all(
-                    color: theme.tertiaryColor.withValues(alpha: 0.3),
-                    width: 1.5,
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 360),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: theme.cardColor,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: theme.cardBorderColor),
+              boxShadow: theme.cardShadow,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  size: 48,
+                  color: theme.errorColor,
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  l10n.queueError,
+                  style: theme.displayStyle(fontSize: 18),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _error!,
+                  style: theme.bodyStyle(
+                    fontSize: 12.5,
+                    color: theme.textSecondaryColor,
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _loadQueue,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(l10n.retry),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: theme.primaryColor,
+                    foregroundColor: theme.onPrimaryColor,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.error_outline,
-                      size: 64,
-                      color: theme.tertiaryColor,
-                    ),
-                    SizedBox(height: 16),
-                    Text(
-                      'Failed to load queue',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: theme.textPrimaryColor,
-                      ),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      _error!,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: theme.textSecondaryColor,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    SizedBox(height: 24),
-                    ElevatedButton.icon(
-                      onPressed: _loadQueue,
-                      icon: Icon(Icons.refresh),
-                      label: Text('Retry'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: theme.primaryColor,
-                        foregroundColor: Colors.black,
-                        padding: EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              ],
             ),
           ),
         ),
       );
     }
 
-    if (_queueData == null || _queueData!.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.queue_music,
-              size: 64,
-              color: theme.textSecondaryColor.withValues(alpha: 0.5),
-            ),
-            SizedBox(height: 16),
-            Text(
-              'Queue is empty',
-              style: TextStyle(
-                fontSize: 18,
-                color: theme.textSecondaryColor,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    // Parse queue items from API structure
-    List<Map<String, dynamic>> queueItems = [];
-    try {
-      if (_queueData!.containsKey('items')) {
-        final items = _queueData!['items'] as List<dynamic>;
-        for (int i = 0; i < items.length; i++) {
-          final item = items[i];
-          if (item is Map<String, dynamic>) {
-            // Extract from playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer
-            Map<String, dynamic>? renderer;
-            if (item.containsKey('playlistPanelVideoWrapperRenderer')) {
-              final wrapper = item['playlistPanelVideoWrapperRenderer'] as Map<String, dynamic>;
-              if (wrapper.containsKey('primaryRenderer') && wrapper['primaryRenderer'] is Map) {
-                final primary = wrapper['primaryRenderer'] as Map<String, dynamic>;
-                if (primary.containsKey('playlistPanelVideoRenderer') && primary['playlistPanelVideoRenderer'] is Map) {
-                  renderer = Map<String, dynamic>.from(primary['playlistPanelVideoRenderer'] as Map);
-                }
-              }
-            } else if (item.containsKey('playlistPanelVideoRenderer')) {
-              renderer = Map<String, dynamic>.from(item['playlistPanelVideoRenderer'] as Map);
-            }
-            if (renderer != null) {
-              renderer['_queueIndex'] = i;
-              queueItems.add(renderer);
-            }
-          }
-        }
-      }
-    } catch (e) {
-      queueItems = [];
-    }
-
+    final queueItems = _parseQueueItems();
     if (queueItems.isEmpty) {
       return Center(
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.queue_music,
-              size: 64,
-              color: theme.textSecondaryColor.withValues(alpha: 0.5),
+              Icons.queue_music_rounded,
+              size: 56,
+              color: theme.textSecondaryColor.withValues(alpha: 0.45),
             ),
-            SizedBox(height: 16),
+            const SizedBox(height: 14),
             Text(
-              'Queue is empty',
-              style: TextStyle(
-                fontSize: 18,
+              l10n.queueEmpty,
+              style: theme.bodyStyle(
+                fontSize: 16,
                 color: theme.textSecondaryColor,
               ),
             ),
@@ -255,153 +257,164 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
       );
     }
 
-    // Display as list
-    return ListView.builder(
-      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      itemCount: queueItems.length,
-      itemBuilder: (context, index) {
-        return _buildQueueItem(queueItems[index], index, theme);
-      },
+    return RefreshIndicator(
+      color: theme.primaryColor,
+      backgroundColor: theme.overlayBackgroundColor,
+      onRefresh: _loadQueue,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        itemCount: queueItems.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (context, index) =>
+            _buildQueueItem(queueItems[index], index, theme, l10n),
+      ),
     );
   }
 
-  Future<void> _onQueueItemTap(int queueIndex) async {
-    try {
-      await ref.read(musicApiServiceProvider).setQueueIndex(queueIndex);
-      if (mounted) {
-        _loadQueue();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to play song')),
-        );
-      }
-    }
-  }
-
   Widget _buildQueueItem(
-      Map<String, dynamic> item, int index, ThemeConfig theme) {
+    Map<String, dynamic> item,
+    int index,
+    ThemeConfig theme,
+    AppLocalizations l10n,
+  ) {
     String? title;
     String? artist;
     String? thumbnail;
     String? duration;
-    bool isSelected = item['selected'] == true;
-    int queueIndex = item['_queueIndex'] as int? ?? index;
+    final isSelected = item['selected'] == true;
+    final queueIndex = item['_queueIndex'] as int? ?? index;
 
     try {
-      if (item.containsKey('title') && item['title'] is Map) {
+      if (item['title'] is Map) {
         final runs = (item['title'] as Map)['runs'];
         if (runs is List && runs.isNotEmpty && runs[0] is Map) {
           title = runs[0]['text']?.toString();
         }
       }
-
-      if (item.containsKey('longBylineText') && item['longBylineText'] is Map) {
+      if (item['longBylineText'] is Map) {
         final runs = (item['longBylineText'] as Map)['runs'];
         if (runs is List && runs.isNotEmpty && runs[0] is Map) {
           artist = runs[0]['text']?.toString();
         }
       }
-
-      if (item.containsKey('thumbnail') && item['thumbnail'] is Map) {
+      if (item['thumbnail'] is Map) {
         final thumbs = (item['thumbnail'] as Map)['thumbnails'];
-        if (thumbs is List && thumbs.isNotEmpty) {
+        if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
           thumbnail = (thumbs.last as Map)['url']?.toString();
         }
       }
-
-      if (item.containsKey('lengthText') && item['lengthText'] is Map) {
+      if (item['lengthText'] is Map) {
         final runs = (item['lengthText'] as Map)['runs'];
         if (runs is List && runs.isNotEmpty && runs[0] is Map) {
           duration = runs[0]['text']?.toString();
         }
       }
-    } catch (e) {
-      // Ignore parse errors
-    }
+    } catch (_) {}
 
     if (title == null || title.trim().isEmpty) {
-      return SizedBox.shrink();
+      return const SizedBox.shrink();
     }
 
-    return InkWell(
-      onTap: isSelected ? null : () => _onQueueItemTap(queueIndex),
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-        child: Row(
-          children: [
-            // Index or playing indicator
-            SizedBox(
-              width: 22,
-              child: Center(
-                child: isSelected
-                    ? Icon(Icons.equalizer, color: theme.primaryColor, size: 14)
-                    : Text(
-                        '${index + 1}',
-                        style: TextStyle(
-                          color: theme.textSecondaryColor,
-                          fontSize: 11,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: isSelected
+            ? null
+            : () => _onQueueItemTap(queueIndex, theme, l10n),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? theme.primaryColor.withValues(alpha: 0.12)
+                : theme.cardColor,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isSelected
+                  ? theme.primaryColor.withValues(alpha: 0.45)
+                  : theme.cardBorderColor,
+            ),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 26,
+                child: Center(
+                  child: isSelected
+                      ? Icon(
+                          Icons.graphic_eq_rounded,
+                          color: theme.primaryColor,
+                          size: 18,
+                        )
+                      : Text(
+                          '${index + 1}',
+                          style: theme.tabularStyle(
+                            fontSize: 12,
+                            color: theme.textSecondaryColor,
+                          ),
                         ),
-                      ),
+                ),
               ),
-            ),
-            SizedBox(width: 8),
-            // Thumbnail
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: (thumbnail != null && thumbnail.isNotEmpty)
-                  ? Image.network(
-                      thumbnail,
-                      width: 36,
-                      height: 36,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => _buildPlaceholderImage(theme),
-                    )
-                  : _buildPlaceholderImage(theme),
-            ),
-            SizedBox(width: 8),
-            // Track info
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                      color: isSelected
-                          ? theme.primaryColor
-                          : theme.textPrimaryColor,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (artist != null && artist.trim().isNotEmpty)
+              const SizedBox(width: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: (thumbnail != null && thumbnail.isNotEmpty)
+                    ? Image.network(
+                        thumbnail,
+                        width: 48,
+                        height: 48,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) =>
+                            _buildPlaceholderImage(theme),
+                      )
+                    : _buildPlaceholderImage(theme),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Text(
-                      artist,
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: theme.textSecondaryColor,
+                      title,
+                      style: theme.bodyStyle(
+                        fontSize: 14.5,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                        color: isSelected
+                            ? theme.primaryColor
+                            : theme.textPrimaryColor,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                ],
-              ),
-            ),
-            // Duration
-            if (duration != null && duration.isNotEmpty)
-              Text(
-                duration,
-                style: TextStyle(
-                  fontSize: 10,
-                  color: theme.textSecondaryColor,
+                    if (artist != null && artist.trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        artist,
+                        style: theme.bodyStyle(
+                          fontSize: 12.5,
+                          color: theme.textSecondaryColor,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
                 ),
               ),
-          ],
+              if (duration != null && duration.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  duration,
+                  style: theme.tabularStyle(
+                    fontSize: 12,
+                    color: theme.textSecondaryColor,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -409,16 +422,16 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
 
   Widget _buildPlaceholderImage(ThemeConfig theme) {
     return Container(
-      width: 36,
-      height: 36,
+      width: 48,
+      height: 48,
       decoration: BoxDecoration(
-        color: theme.primaryColor.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(4),
+        color: theme.inputFillColor,
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Icon(
-        Icons.music_note,
+        Icons.music_note_rounded,
         color: theme.primaryColor.withValues(alpha: 0.5),
-        size: 16,
+        size: 20,
       ),
     );
   }

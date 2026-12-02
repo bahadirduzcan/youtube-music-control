@@ -55,13 +55,13 @@ class SettingsService {
   /// Load app theme preference
   AppTheme loadTheme() {
     try {
-      final themeIndex = _prefs.getInt(_keyTheme) ?? AppTheme.cosmic.index;
+      final themeIndex = _prefs.getInt(_keyTheme) ?? AppTheme.dark.index;
       if (themeIndex < 0 || themeIndex >= AppTheme.values.length) {
-        return AppTheme.cosmic;
+        return AppTheme.dark;
       }
       return AppTheme.values[themeIndex];
     } catch (_) {
-      return AppTheme.cosmic;
+      return AppTheme.dark;
     }
   }
 

@@ -1,0 +1,149 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:controlapp/data/models/media_status_model.dart';
+import 'package:controlapp/data/services/music_api_service.dart';
+import 'package:controlapp/domain/entities/media_status.dart';
+import 'package:controlapp/presentation/utils/validators.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('MusicApiService', () {
+    test('seekTo clamps negative positionMs safely when track duration is 0',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      int? receivedSeconds;
+
+      server.listen((req) async {
+        if (req.uri.path == '/auth/testuser') {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'tok-123'}));
+        } else if (req.uri.path == '/api/v1/seek-to') {
+          final body = await utf8.decoder.bind(req).join();
+          final decoded = jsonDecode(body) as Map<String, dynamic>;
+          receivedSeconds = decoded['seconds'] as int?;
+          req.response.statusCode = HttpStatus.noContent;
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'testuser',
+      );
+      addTearDown(api.dispose);
+
+      await expectLater(api.seekTo(-500), completes);
+      expect(receivedSeconds, 0);
+    });
+
+    test('falls back to no-auth mode when /auth returns 404 and /song returns 200',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      server.listen((req) async {
+        if (req.uri.path.startsWith('/auth/')) {
+          req.response.statusCode = HttpStatus.notFound;
+        } else if (req.uri.path == '/api/v1/song') {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({
+              'title': 'Starboy',
+              'artist': 'The Weeknd',
+              'songDuration': 230,
+              'elapsedSeconds': 42,
+              'isPaused': false,
+            }));
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      final result = await api.testConnection();
+      expect(result.ok, isTrue);
+      expect(result.trackTitle, 'Starboy');
+      expect(result.latencyMs, isNotNull);
+    });
+
+    test('setQueueIndex throws MusicServiceException on non-2xx response',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      server.listen((req) async {
+        if (req.uri.path.startsWith('/auth/')) {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'tok'}));
+        } else if (req.uri.path == '/api/v1/queue') {
+          req.response.statusCode = HttpStatus.internalServerError;
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      await expectLater(
+        api.setQueueIndex(2),
+        throwsA(isA<MusicServiceException>()),
+      );
+    });
+  });
+
+  group('Models & Validators', () {
+    test('MediaStatusModel parses Pear Desktop song payload accurately', () {
+      final model = MediaStatusModel.fromJson({
+        'title': 'Instant Crush',
+        'artist': 'Daft Punk',
+        'album': 'RAM',
+        'songDuration': 337,
+        'elapsedSeconds': 100,
+        'isPaused': false,
+      });
+
+      expect(model.track.title, 'Instant Crush');
+      expect(model.track.artist, 'Daft Punk');
+      expect(model.track.durationMs, 337000);
+      expect(model.positionMs, 100000);
+      expect(model.state, PlaybackState.playing);
+      expect(model.elapsedSeconds, 100);
+      expect(model.totalSeconds, 337);
+    });
+
+    test('ConnectionValidators checks IPv4, hostnames, ports, and auth IDs', () {
+      expect(ConnectionValidators.validateHost('192.168.1.48'), isNull);
+      expect(ConnectionValidators.validateHost('my-pc.local'), isNull);
+      expect(ConnectionValidators.validateHost('999.1.1.1'), isNotNull);
+      expect(ConnectionValidators.validateHost(''), isNotNull);
+
+      expect(ConnectionValidators.validatePort('8877'), isNull);
+      expect(ConnectionValidators.validatePort('26538'), isNull);
+      expect(ConnectionValidators.validatePort('0'), isNotNull);
+      expect(ConnectionValidators.validatePort('70000'), isNotNull);
+
+      expect(ConnectionValidators.validateAuthId('bahadir'), isNull);
+      expect(ConnectionValidators.validateAuthId('ab'), isNotNull);
+    });
+  });
+}
