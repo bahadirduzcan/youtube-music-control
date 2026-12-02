@@ -7,6 +7,8 @@ class TrackModel extends Track {
     required super.album,
     super.albumArtUrl,
     required super.durationMs,
+    super.videoId,
+    super.url,
   });
 
   factory TrackModel.fromJson(Map<String, dynamic> json) {
@@ -23,6 +25,9 @@ class TrackModel extends Track {
       durationMs = 0;
     }
 
+    final videoId = (json['videoId'] ?? json['VideoId'])?.toString();
+    final url = (json['url'] ?? json['Url'])?.toString();
+
     return TrackModel(
       title: (json['title'] ?? json['Title'])?.toString() ?? '',
       artist: (json['artist'] ?? json['Artist'])?.toString() ?? '',
@@ -33,6 +38,8 @@ class TrackModel extends Track {
               json['ImageSrc'])
           ?.toString(),
       durationMs: durationMs,
+      videoId: videoId != null && videoId.isNotEmpty ? videoId : null,
+      url: url != null && url.isNotEmpty ? url : null,
     );
   }
 
@@ -42,5 +49,7 @@ class TrackModel extends Track {
         'album': album,
         'albumArtUrl': albumArtUrl,
         'durationMs': durationMs,
+        if (videoId != null) 'videoId': videoId,
+        if (url != null) 'url': url,
       };
 }

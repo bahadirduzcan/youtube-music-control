@@ -98,10 +98,21 @@ class NetworkDiscoveryService {
 
       for (final iface in interfaces) {
         final nameLower = iface.name.toLowerCase();
-        // Skip common VPN / virtual tunnel interfaces when LAN interfaces exist
-        final isVirtual = nameLower.startsWith('utun') ||
+        // Skip VPN, virtual bridge, and mobile cellular interfaces (rmnet/ccmni/pdp/wwan)
+        final isVirtualOrCellular = nameLower.startsWith('utun') ||
             nameLower.startsWith('tun') ||
             nameLower.startsWith('tap') ||
+            nameLower.startsWith('wg') ||
+            nameLower.startsWith('ppp') ||
+            nameLower.startsWith('ipsec') ||
+            nameLower.startsWith('tailscale') ||
+            nameLower.startsWith('rmnet') ||
+            nameLower.startsWith('v4-rmnet') ||
+            nameLower.startsWith('ccmni') ||
+            nameLower.startsWith('pdp') ||
+            nameLower.startsWith('wwan') ||
+            nameLower.startsWith('clat') ||
+            nameLower.startsWith('dummy') ||
             nameLower.startsWith('docker') ||
             nameLower.startsWith('br-') ||
             nameLower.startsWith('veth') ||
@@ -121,11 +132,11 @@ class NetworkDiscoveryService {
           if (prefix == null) continue;
           ownAddresses.add(ip);
 
-          if (isPrimaryLan && !isVirtual) {
+          if (isPrimaryLan && !isVirtualOrCellular) {
             if (!preferredSubnets.contains(prefix)) {
               preferredSubnets.add(prefix);
             }
-          } else if (!isVirtual) {
+          } else if (!isVirtualOrCellular) {
             if (!otherSubnets.contains(prefix) &&
                 !preferredSubnets.contains(prefix)) {
               otherSubnets.add(prefix);
@@ -137,7 +148,10 @@ class NetworkDiscoveryService {
       // Fall through with empty list
     }
 
-    final merged = [...preferredSubnets, ...otherSubnets];
+    // Prefer real Wi-Fi/Ethernet subnets exclusively when available so scanning
+    // stays fast (~2s) and never wastes time on secondary virtual interfaces.
+    final merged =
+        preferredSubnets.isNotEmpty ? preferredSubnets : otherSubnets;
     return (subnets: merged, ownAddresses: ownAddresses);
   }
 

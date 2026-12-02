@@ -14,8 +14,11 @@ class QueueScreen extends ConsumerStatefulWidget {
 }
 
 class _QueueScreenState extends ConsumerState<QueueScreen> {
+  final ScrollController _scrollController = ScrollController();
   Map<String, dynamic>? _queueData;
   bool _isLoading = true;
+  bool _hasAutoScrolled = false;
+  int? _switchingIndex;
   String? _error;
 
   @override
@@ -24,11 +27,19 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     _loadQueue();
   }
 
-  Future<void> _loadQueue() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadQueue({bool showSpinner = true}) async {
+    if (showSpinner || _queueData == null) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
 
     try {
       final queueInfo = await ref.read(musicApiServiceProvider).getQueue();
@@ -36,7 +47,12 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
       setState(() {
         _queueData = queueInfo;
         _isLoading = false;
+        _error = null;
       });
+      if (!_hasAutoScrolled) {
+        _hasAutoScrolled = true;
+        _scrollToSelectedItem();
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -44,6 +60,19 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
         _isLoading = false;
       });
     }
+  }
+
+  void _scrollToSelectedItem() {
+    final items = _parseQueueItems();
+    final selectedPos = items.indexWhere((item) => item['selected'] == true);
+    if (selectedPos <= 2) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      const estimatedItemExtent = 78.0;
+      final targetOffset = ((selectedPos - 1) * estimatedItemExtent)
+          .clamp(0.0, _scrollController.position.maxScrollExtent);
+      _scrollController.jumpTo(targetOffset);
+    });
   }
 
   List<Map<String, dynamic>> _parseQueueItems() {
@@ -90,12 +119,17 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     ThemeConfig theme,
     AppLocalizations l10n,
   ) async {
+    if (_switchingIndex != null) return;
     HapticFeedback.selectionClick();
+    setState(() => _switchingIndex = queueIndex);
     try {
-      await ref.read(musicApiServiceProvider).setQueueIndex(queueIndex);
-      if (mounted) {
-        _loadQueue();
-      }
+      final api = ref.read(musicApiServiceProvider);
+      await api.setQueueIndex(queueIndex);
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (!mounted) return;
+      await api.refreshStatus();
+      if (!mounted) return;
+      await _loadQueue(showSpinner: false);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -105,6 +139,10 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
             isError: true,
           ),
         );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _switchingIndex = null);
       }
     }
   }
@@ -260,8 +298,9 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     return RefreshIndicator(
       color: theme.primaryColor,
       backgroundColor: theme.overlayBackgroundColor,
-      onRefresh: _loadQueue,
+      onRefresh: () => _loadQueue(showSpinner: false),
       child: ListView.separated(
+        controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         itemCount: queueItems.length,
         separatorBuilder: (_, __) => const SizedBox(height: 8),
@@ -279,15 +318,17 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     HapticFeedback.selectionClick();
     try {
       await ref.read(musicApiServiceProvider).removeFromQueue(queueIndex);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        theme.buildSnackBar(
+          message: l10n.removedFromQueue,
+          icon: Icons.check_circle_rounded,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      await Future.delayed(const Duration(milliseconds: 250));
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          theme.buildSnackBar(
-            message: l10n.removedFromQueue,
-            icon: Icons.check_circle_rounded,
-            duration: const Duration(seconds: 2),
-          ),
-        );
-        _loadQueue();
+        _loadQueue(showSpinner: false);
       }
     } catch (_) {
       if (mounted) {
@@ -354,22 +395,24 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
       return const SizedBox.shrink();
     }
 
+    final isSwitchingThis = _switchingIndex == queueIndex;
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: isSelected
+        onTap: (isSelected || _switchingIndex != null)
             ? null
             : () => _onQueueItemTap(queueIndex, theme, l10n),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: isSelected
+            color: (isSelected || isSwitchingThis)
                 ? theme.primaryColor.withValues(alpha: 0.12)
                 : theme.cardColor,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: isSelected
+              color: (isSelected || isSwitchingThis)
                   ? theme.primaryColor.withValues(alpha: 0.45)
                   : theme.cardBorderColor,
             ),
@@ -379,19 +422,29 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
               SizedBox(
                 width: 26,
                 child: Center(
-                  child: isSelected
-                      ? Icon(
-                          Icons.graphic_eq_rounded,
-                          color: theme.primaryColor,
-                          size: 18,
-                        )
-                      : Text(
-                          '${index + 1}',
-                          style: theme.tabularStyle(
-                            fontSize: 12,
-                            color: theme.textSecondaryColor,
+                  child: isSwitchingThis
+                      ? SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor:
+                                AlwaysStoppedAnimation(theme.primaryColor),
                           ),
-                        ),
+                        )
+                      : isSelected
+                          ? Icon(
+                              Icons.graphic_eq_rounded,
+                              color: theme.primaryColor,
+                              size: 18,
+                            )
+                          : Text(
+                              '${index + 1}',
+                              style: theme.tabularStyle(
+                                fontSize: 12,
+                                color: theme.textSecondaryColor,
+                              ),
+                            ),
                 ),
               ),
               const SizedBox(width: 8),

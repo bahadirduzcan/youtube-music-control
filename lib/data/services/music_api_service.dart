@@ -58,8 +58,10 @@ class MusicApiService {
   Timer? _reconnectTimer;
   Timer? _progressTimer;
   Timer? _pollTimer;
+  Timer? _trackEndRefreshTimer;
   int _reconnectAttempt = 0;
   bool _isConnecting = false;
+  bool _wsReceivedFrame = false;
   bool _disposed = false;
   bool _isProgressRunning = false;
   double? _lastVolume;
@@ -196,6 +198,11 @@ class MusicApiService {
   /// Safely emit status to stream (prevents crash after dispose)
   void _emitStatus(MediaStatusModel status) {
     if (_disposed) return;
+    if (status.track.durationMs > 0 &&
+        status.positionMs < status.track.durationMs) {
+      _trackEndRefreshTimer?.cancel();
+      _trackEndRefreshTimer = null;
+    }
     _lastStatus = status;
     _statusController?.add(status);
   }
@@ -288,17 +295,19 @@ class MusicApiService {
             ? {'token': _accessToken!}
             : null,
       );
-      _wsChannel = IOWebSocketChannel.connect(
+      final channel = IOWebSocketChannel.connect(
         wsUri,
         headers: _authHeaders(),
         connectTimeout: const Duration(seconds: 10),
       );
-      _reconnectAttempt = 0;
+      _wsChannel = channel;
+      _wsReceivedFrame = false;
 
       // Fetch status from API on (re)connect
       try {
         final freshStatus = await getStatus();
         if (_disposed) return;
+        _reconnectAttempt = 0;
         final previousState = _lastStatus?.state;
 
         // Use server position if non-zero, otherwise keep local for same track
@@ -341,8 +350,11 @@ class MusicApiService {
 
       _isConnecting = false;
 
-      _wsSubscription = _wsChannel!.stream.listen(
+      _wsSubscription = channel.stream.listen(
         (message) {
+          if (!identical(_wsChannel, channel)) return;
+          _wsReceivedFrame = true;
+          _reconnectAttempt = 0;
           try {
             final String payload =
                 message is String ? message : utf8.decode(message as List<int>);
@@ -353,10 +365,22 @@ class MusicApiService {
           }
         },
         onError: (error) {
+          if (!identical(_wsChannel, channel)) return;
           if (!_disposed) _statusController?.addError(error);
           _scheduleReconnect();
         },
         onDone: () {
+          if (!identical(_wsChannel, channel)) return;
+          final closeCode = channel.closeCode;
+          // Clear cached JWT when server rejects the WebSocket (e.g. 1008 Unauthorized
+          // after a Pear Desktop restart) or closes before delivering any frame.
+          if (closeCode == 1008 ||
+              closeCode == 4001 ||
+              closeCode == 4003 ||
+              (!_wsReceivedFrame && _accessToken != null)) {
+            _accessToken = null;
+            _noAuthMode = false;
+          }
           _scheduleReconnect();
         },
       );
@@ -543,37 +567,61 @@ class MusicApiService {
     if (_lastStatus == null) return incoming;
 
     final last = _lastStatus!;
+    final nestedSong = raw['song'] is Map<String, dynamic>
+        ? raw['song'] as Map<String, dynamic>
+        : null;
     final hasState = raw.containsKey('isPlaying') ||
         raw.containsKey('IsPlaying') ||
         raw.containsKey('isPaused') ||
         raw.containsKey('IsPaused') ||
         raw.containsKey('state') ||
-        raw.containsKey('State');
+        raw.containsKey('State') ||
+        (nestedSong != null &&
+            (nestedSong.containsKey('isPaused') ||
+                nestedSong.containsKey('isPlaying')));
     final hasPosition = raw.containsKey('position') ||
         raw.containsKey('Position') ||
         raw.containsKey('positionMs') ||
         raw.containsKey('PositionMs') ||
         raw.containsKey('elapsedSeconds') ||
-        raw.containsKey('ElapsedSeconds');
+        raw.containsKey('ElapsedSeconds') ||
+        (nestedSong != null &&
+            (nestedSong.containsKey('elapsedSeconds') ||
+                nestedSong.containsKey('position') ||
+                nestedSong.containsKey('positionMs')));
 
-    final mergedTrack = TrackModel(
-      title: incoming.track.title.isNotEmpty
-          ? incoming.track.title
-          : last.track.title,
-      artist: incoming.track.artist.isNotEmpty
-          ? incoming.track.artist
-          : last.track.artist,
-      album: incoming.track.album.isNotEmpty
-          ? incoming.track.album
-          : last.track.album,
-      albumArtUrl: incoming.track.albumArtUrl ?? last.track.albumArtUrl,
-      durationMs: incoming.track.durationMs > 0
-          ? incoming.track.durationMs
-          : last.track.durationMs,
-    );
+    final sameTrack = (incoming.track.videoId != null &&
+            last.track.videoId != null &&
+            incoming.track.videoId == last.track.videoId) ||
+        (incoming.track.title.isNotEmpty &&
+            incoming.track.title == last.track.title &&
+            (incoming.track.artist.isEmpty ||
+                incoming.track.artist == last.track.artist)) ||
+        (incoming.track.title.isEmpty && incoming.track.videoId == null);
+
+    final mergedTrack = sameTrack
+        ? TrackModel(
+            title: incoming.track.title.isNotEmpty
+                ? incoming.track.title
+                : last.track.title,
+            artist: incoming.track.artist.isNotEmpty
+                ? incoming.track.artist
+                : last.track.artist,
+            album: incoming.track.album.isNotEmpty
+                ? incoming.track.album
+                : last.track.album,
+            albumArtUrl: incoming.track.albumArtUrl ?? last.track.albumArtUrl,
+            durationMs: incoming.track.durationMs > 0
+                ? incoming.track.durationMs
+                : last.track.durationMs,
+            videoId: incoming.track.videoId ?? last.track.videoId,
+            url: incoming.track.url ?? last.track.url,
+          )
+        : incoming.track;
 
     final mergedState = hasState ? incoming.state : last.state;
-    final mergedPosition = hasPosition ? incoming.positionMs : last.positionMs;
+    final mergedPosition =
+        hasPosition ? incoming.positionMs : (sameTrack ? last.positionMs : 0);
 
     return MediaStatusModel(
       track: mergedTrack,
@@ -615,7 +663,7 @@ class MusicApiService {
       return;
     }
 
-    // Şarkı süresine ulaştıysa artık artırma
+    // Şarkı süresine ulaştıysa artık artırma ve olası kaçan VIDEO_CHANGED için kısa refresh planla
     if (nextPosition >= duration) {
       _emitStatus(MediaStatusModel(
         track: current.track,
@@ -623,6 +671,10 @@ class MusicApiService {
         positionMs: duration,
       ));
       _stopProgress();
+      _trackEndRefreshTimer?.cancel();
+      _trackEndRefreshTimer = Timer(const Duration(milliseconds: 1200), () {
+        if (!_disposed) refreshStatus();
+      });
       return;
     }
 
@@ -981,11 +1033,32 @@ class MusicApiService {
   /// Go forward by seconds
   Future<void> goForward(int seconds) async {
     await _post('/api/v1/go-forward', body: {'seconds': seconds});
+    final current = _lastStatus;
+    if (current != null) {
+      final maxMs = current.track.durationMs;
+      final nextMs = current.positionMs + seconds * 1000;
+      final clamped = maxMs > 0 ? nextMs.clamp(0, maxMs) : nextMs;
+      _emitStatus(MediaStatusModel(
+        track: current.track,
+        state: current.state,
+        positionMs: clamped,
+      ));
+    }
   }
 
   /// Go back by seconds
   Future<void> goBack(int seconds) async {
     await _post('/api/v1/go-back', body: {'seconds': seconds});
+    final current = _lastStatus;
+    if (current != null) {
+      final nextMs = (current.positionMs - seconds * 1000);
+      final clamped = nextMs < 0 ? 0 : nextMs;
+      _emitStatus(MediaStatusModel(
+        track: current.track,
+        state: current.state,
+        positionMs: clamped,
+      ));
+    }
   }
 
   /// Search for music
@@ -1215,6 +1288,7 @@ class MusicApiService {
     _disposed = true;
     _reconnectTimer?.cancel();
     _pollTimer?.cancel();
+    _trackEndRefreshTimer?.cancel();
     _stopProgress();
     _wsSubscription?.cancel();
     _wsChannel?.sink.close();

@@ -28,6 +28,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   bool _isSaving = false;
   bool _isTesting = false;
+  bool _hasUserEdited = false;
   ({bool ok, String message})? _testResult;
 
   @override
@@ -158,6 +159,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final currentTheme = ref.watch(themeProvider);
     final theme = ThemeConfig(currentTheme);
     final l10n = AppLocalizations.of(context)!;
+
+    ref.listen<({String host, int port, String authId})>(
+      musicConfigProvider,
+      (_, next) {
+        if (!_hasUserEdited) {
+          if (_hostController.text != next.host) {
+            _hostController.text = next.host;
+          }
+          final portText = next.port.toString();
+          if (_portController.text != portText) {
+            _portController.text = portText;
+          }
+          if (_authIdController.text != next.authId) {
+            _authIdController.text = next.authId;
+          }
+        }
+      },
+    );
+
     final parsedExtraPort = int.tryParse(_portController.text.trim());
 
     return Scaffold(
@@ -192,7 +212,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           onServerConnected: (server) {
                             _hostController.text = server.host;
                             _portController.text = server.port.toString();
-                            setState(() => _testResult = null);
+                            setState(() {
+                              _hasUserEdited = false;
+                              _testResult = null;
+                            });
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 theme.buildSnackBar(
@@ -593,6 +616,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           keyboardType: keyboardType,
           inputFormatters: inputFormatters,
           validator: validator,
+          onChanged: (_) {
+            if (!_hasUserEdited || _testResult != null) {
+              setState(() {
+                _hasUserEdited = true;
+                _testResult = null;
+              });
+            } else {
+              setState(() {});
+            }
+          },
           style: theme.bodyStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
           decoration: InputDecoration(
             hintText: hint,

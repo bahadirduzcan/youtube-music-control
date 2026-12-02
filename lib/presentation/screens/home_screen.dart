@@ -106,6 +106,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
   }
 
+  Future<void> _toggleReaction({required bool isLike}) async {
+    final trackId = _currentTrackId;
+    HapticFeedback.lightImpact();
+    setState(() {
+      if (isLike) {
+        _isLiked = !_isLiked;
+        if (_isLiked) _isDisliked = false;
+      } else {
+        _isDisliked = !_isDisliked;
+        if (_isDisliked) _isLiked = false;
+      }
+    });
+    await _runAction(
+      () => isLike
+          ? ref.read(musicApiServiceProvider).like()
+          : ref.read(musicApiServiceProvider).dislike(),
+    );
+    if (trackId == null || !mounted) return;
+    await Future.delayed(const Duration(milliseconds: 300));
+    if (!mounted || _currentTrackId != trackId) return;
+    await _syncLikeState(trackId);
+  }
+
   Future<void> _runAction(Future<void> Function() action) async {
     try {
       await action();
@@ -137,7 +160,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         }
 
         final newTrackId =
-            '${resolved.track.title}_${resolved.track.artist}';
+            (resolved.track.videoId != null && resolved.track.videoId!.isNotEmpty)
+                ? resolved.track.videoId!
+                : '${resolved.track.title}_${resolved.track.artist}';
         final trackChanged = _currentTrackId != newTrackId;
 
         _connectionTimer?.cancel();
@@ -641,6 +666,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       }
     });
 
+    ref.listen<({String host, int port, String authId})>(
+      musicConfigProvider,
+      (prev, next) {
+        if (prev != null && prev != next && mounted) {
+          setState(() {
+            _lastValidStatus = null;
+            _currentTrackId = null;
+            _errorCount = 0;
+            _timedOut = false;
+            _isLiked = false;
+            _isDisliked = false;
+            _scrubProgress = null;
+          });
+          _startConnectionTimer();
+          _syncVolume();
+          _syncShuffle();
+          _syncRepeatMode();
+        }
+      },
+    );
+
     final shouldShowError =
         _lastValidStatus == null && (_timedOut || _errorCount > 2);
     final effectiveStatus =
@@ -661,35 +707,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               effectiveStatus != null &&
               effectiveStatus.track.albumArtUrl != null)
             Positioned.fill(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 600),
-                child: Stack(
-                  key: ValueKey(effectiveStatus.track.albumArtUrl),
-                  fit: StackFit.expand,
-                  children: [
-                    ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: 48, sigmaY: 48),
-                      child: Image.network(
-                        effectiveStatus.track.albumArtUrl!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                      ),
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.black.withValues(alpha: 0.62),
-                            Colors.black.withValues(alpha: 0.80),
-                            Colors.black.withValues(alpha: 0.92),
-                          ],
-                          stops: const [0.0, 0.55, 1.0],
+              child: RepaintBoundary(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 600),
+                  child: Stack(
+                    key: ValueKey(effectiveStatus.track.albumArtUrl),
+                    fit: StackFit.expand,
+                    children: [
+                      ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
+                        child: Image.network(
+                          effectiveStatus.track.albumArtUrl!,
+                          cacheWidth: 160,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                         ),
                       ),
-                    ),
-                  ],
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.62),
+                              Colors.black.withValues(alpha: 0.80),
+                              Colors.black.withValues(alpha: 0.92),
+                            ],
+                            stops: const [0.0, 0.55, 1.0],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1252,16 +1301,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       padding: EdgeInsets.zero,
                     ),
                     IconButton(
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        setState(() {
-                          _isDisliked = !_isDisliked;
-                          if (_isDisliked) _isLiked = false;
-                        });
-                        _runAction(
-                          () => ref.read(musicApiServiceProvider).dislike(),
-                        );
-                      },
+                      onPressed: () => _toggleReaction(isLike: false),
                       icon: Icon(
                         _isDisliked
                             ? Icons.thumb_down_rounded
@@ -1276,16 +1316,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       padding: EdgeInsets.zero,
                     ),
                     IconButton(
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        setState(() {
-                          _isLiked = !_isLiked;
-                          if (_isLiked) _isDisliked = false;
-                        });
-                        _runAction(
-                          () => ref.read(musicApiServiceProvider).like(),
-                        );
-                      },
+                      onPressed: () => _toggleReaction(isLike: true),
                       icon: Icon(
                         _isLiked
                             ? Icons.thumb_up_rounded

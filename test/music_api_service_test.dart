@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:controlapp/data/models/media_status_model.dart';
 import 'package:controlapp/data/services/music_api_service.dart';
 import 'package:controlapp/domain/entities/media_status.dart';
+import 'package:controlapp/domain/entities/track.dart';
+import 'package:controlapp/presentation/utils/share_helper.dart';
 import 'package:controlapp/presentation/utils/validators.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -368,9 +370,194 @@ void main() {
       expect(postQueueCalled, isFalse);
       expect(patchedIndex, 1);
     });
+
+    test('WebSocket clears stale token on 1008 close and re-authenticates on reconnect',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      var authCount = 0;
+      final receivedWsTokens = <String?>[];
+
+      server.listen((req) async {
+        if (req.uri.path == '/auth/bahadir') {
+          authCount++;
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'token-v$authCount'}));
+          await req.response.close();
+        } else if (req.uri.path == '/api/v1/ws') {
+          final token = req.uri.queryParameters['token'];
+          receivedWsTokens.add(token);
+          final ws = await WebSocketTransformer.upgrade(req);
+          if (token == 'token-v1') {
+            // Simulate stale JWT rejected by restarted Pear Desktop server
+            await ws.close(1008, 'Unauthorized');
+            return;
+          }
+          ws.add(jsonEncode({
+            'type': 'PLAYER_INFO',
+            'song': {
+              'title': 'Reconnected Track',
+              'artist': 'Artist',
+              'videoId': 'vid-reconn',
+              'url': 'https://music.youtube.com/watch?v=vid-reconn',
+              'songDuration': 210,
+              'elapsedSeconds': 5,
+              'isPaused': false,
+            },
+            'isPlaying': true,
+            'position': 5,
+          }));
+        } else if (req.uri.path == '/api/v1/song') {
+          req.response.statusCode = HttpStatus.noContent;
+          await req.response.close();
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+        }
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      final reconnected = await api.statusStream().firstWhere(
+            (s) => s.track.title == 'Reconnected Track',
+          ).timeout(const Duration(seconds: 6));
+
+      expect(authCount, greaterThanOrEqualTo(2));
+      expect(receivedWsTokens, containsAllInOrder(['token-v1', 'token-v2']));
+      expect(reconnected.track.videoId, 'vid-reconn');
+      expect(
+        reconnected.track.url,
+        'https://music.youtube.com/watch?v=vid-reconn',
+      );
+    });
+
+    test('WS merge preserves videoId/url on same track and does not leak to next track',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      server.listen((req) async {
+        if (req.uri.path.startsWith('/auth/')) {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'tok'}));
+          await req.response.close();
+        } else if (req.uri.path == '/api/v1/ws') {
+          final ws = await WebSocketTransformer.upgrade(req);
+          ws.add(jsonEncode({
+            'type': 'PLAYER_INFO',
+            'song': {
+              'title': 'Track A',
+              'artist': 'Artist A',
+              'album': 'Album A',
+              'videoId': 'vid-A',
+              'url': 'https://music.youtube.com/watch?v=vid-A',
+              'songDuration': 200,
+              'elapsedSeconds': 10,
+              'isPaused': false,
+            },
+            'isPlaying': true,
+            'position': 10,
+          }));
+          await Future.delayed(const Duration(milliseconds: 50));
+          // Same track partial update without videoId/url
+          ws.add(jsonEncode({
+            'type': 'VIDEO_CHANGED',
+            'title': 'Track A',
+            'artist': 'Artist A',
+            'songDuration': 200,
+            'elapsedSeconds': 20,
+          }));
+          await Future.delayed(const Duration(milliseconds: 50));
+          // Brand new track without album or url
+          ws.add(jsonEncode({
+            'type': 'VIDEO_CHANGED',
+            'title': 'Track B',
+            'artist': 'Artist B',
+            'videoId': 'vid-B',
+            'songDuration': 150,
+          }));
+        } else if (req.uri.path == '/api/v1/song') {
+          req.response.statusCode = HttpStatus.noContent;
+          await req.response.close();
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+        }
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      final events = <MediaStatusModel>[];
+      final sub = api.statusStream().listen(events.add);
+      addTearDown(sub.cancel);
+
+      await api.statusStream().firstWhere((s) => s.track.title == 'Track B')
+          .timeout(const Duration(seconds: 4));
+
+      final trackAUpdated = events.lastWhere((e) => e.track.title == 'Track A');
+      final trackB = events.lastWhere((e) => e.track.title == 'Track B');
+
+      expect(trackAUpdated.track.videoId, 'vid-A');
+      expect(trackAUpdated.track.url, 'https://music.youtube.com/watch?v=vid-A');
+      expect(trackB.track.videoId, 'vid-B');
+      expect(trackB.track.url, isNull);
+      expect(trackB.track.album, isEmpty);
+      expect(trackB.positionMs, 0);
+    });
   });
 
   group('Models & Validators', () {
+    test('ShareHelper.buildTrackUrl prefers direct url, then videoId, then search',
+        () {
+      const withUrl = Track(
+        title: 'Instant Crush',
+        artist: 'Daft Punk',
+        album: 'RAM',
+        durationMs: 337000,
+        videoId: 'a5uQMwRMHcs',
+        url: 'https://music.youtube.com/watch?v=a5uQMwRMHcs&list=RDAMVM',
+      );
+      expect(
+        ShareHelper.buildTrackUrl(withUrl),
+        'https://music.youtube.com/watch?v=a5uQMwRMHcs&list=RDAMVM',
+      );
+
+      const withVideoIdOnly = Track(
+        title: 'Instant Crush',
+        artist: 'Daft Punk',
+        album: 'RAM',
+        durationMs: 337000,
+        videoId: 'a5uQMwRMHcs',
+      );
+      expect(
+        ShareHelper.buildTrackUrl(withVideoIdOnly),
+        'https://music.youtube.com/watch?v=a5uQMwRMHcs',
+      );
+
+      const fallbackOnly = Track(
+        title: 'Instant Crush',
+        artist: 'Daft Punk',
+        album: 'RAM',
+        durationMs: 337000,
+      );
+      expect(
+        ShareHelper.buildTrackUrl(fallbackOnly),
+        'https://music.youtube.com/search?q=Instant%20Crush%20Daft%20Punk',
+      );
+    });
     test('MediaStatusModel handles long >1000s mixes accurately in seconds', () {
       final model = MediaStatusModel.fromJson({
         'type': 'PLAYER_INFO',

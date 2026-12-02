@@ -38,7 +38,13 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
         throw StateError('Story preview is not ready');
       }
       final image = await renderObj.toImage(pixelRatio: 3.0);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      final byteData = await () async {
+        try {
+          return await image.toByteData(format: ui.ImageByteFormat.png);
+        } finally {
+          image.dispose();
+        }
+      }();
       if (byteData == null) {
         throw StateError('Failed to encode story PNG');
       }
@@ -145,9 +151,10 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
         children: [
           if (widget.track.albumArtUrl != null)
             ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 55, sigmaY: 55),
+              imageFilter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
               child: Image.network(
                 widget.track.albumArtUrl!,
+                cacheWidth: 160,
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => _fallbackBg(theme),
               ),
@@ -168,96 +175,103 @@ class _StoryPreviewScreenState extends State<StoryPreviewScreen> {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 28),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Spacer(flex: 3),
-                Container(
-                  width: 196,
-                  height: 196,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.5),
-                        blurRadius: 32,
-                        offset: const Offset(0, 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final artSize = (constraints.maxWidth * 0.62).clamp(110.0, 196.0);
+              return Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Spacer(flex: 3),
+                    Container(
+                      width: artSize,
+                      height: artSize,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.5),
+                            blurRadius: 32,
+                            offset: const Offset(0, 14),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: widget.track.albumArtUrl != null
-                        ? Image.network(
-                            widget.track.albumArtUrl!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => _artFallback(theme),
-                          )
-                        : _artFallback(theme),
-                  ),
-                ),
-                const SizedBox(height: 28),
-                if (widget.track.title.isNotEmpty)
-                  Text(
-                    widget.track.title,
-                    style: theme.displayStyle(
-                      fontSize: 23,
-                      color: Colors.white,
-                      height: 1.2,
-                    ),
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                const SizedBox(height: 8),
-                if (widget.track.artist.isNotEmpty)
-                  Text(
-                    widget.track.artist,
-                    style: theme.bodyStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.white.withValues(alpha: 0.78),
-                    ),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                const Spacer(flex: 2),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.14),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.music_note_rounded,
-                        color: theme.primaryColor,
-                        size: 16,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: widget.track.albumArtUrl != null
+                            ? Image.network(
+                                widget.track.albumArtUrl!,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    _artFallback(theme),
+                              )
+                            : _artFallback(theme),
                       ),
-                      const SizedBox(width: 6),
+                    ),
+                    const SizedBox(height: 24),
+                    if (widget.track.title.isNotEmpty)
                       Text(
-                        'YouTube Music',
+                        widget.track.title,
+                        style: theme.displayStyle(
+                          fontSize: 22,
+                          color: Colors.white,
+                          height: 1.2,
+                        ),
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    const SizedBox(height: 8),
+                    if (widget.track.artist.isNotEmpty)
+                      Text(
+                        widget.track.artist,
                         style: theme.bodyStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white.withValues(alpha: 0.88),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white.withValues(alpha: 0.78),
+                        ),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    const Spacer(flex: 2),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.14),
                         ),
                       ),
-                    ],
-                  ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.music_note_rounded,
+                            color: theme.primaryColor,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'YouTube Music',
+                            style: theme.bodyStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white.withValues(alpha: 0.88),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                  ],
                 ),
-                const Spacer(),
-              ],
-            ),
+              );
+            },
           ),
         ],
       ),

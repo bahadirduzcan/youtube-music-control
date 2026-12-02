@@ -7,6 +7,8 @@ class Track {
   final String album;
   final String? albumArtUrl;
   final int durationMs;
+  final String? videoId;
+  final String? url;
 
   const Track({
     required this.title,
@@ -14,6 +16,8 @@ class Track {
     required this.album,
     this.albumArtUrl,
     required this.durationMs,
+    this.videoId,
+    this.url,
   });
 
   @override

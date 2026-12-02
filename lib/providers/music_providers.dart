@@ -375,11 +375,14 @@ class SleepTimerNotifier extends StateNotifier<SleepTimerState> {
     _fireTimer = null;
     _tickTimer?.cancel();
     _tickTimer = null;
-    state = const SleepTimerState();
+    if (mounted) {
+      state = const SleepTimerState();
+    }
   }
 
   Future<void> _onTimerFired() async {
     for (int i = 0; i < 3; i++) {
+      if (!mounted) return;
       try {
         await ref.read(musicApiServiceProvider).sendControl('pause');
         break;
@@ -387,7 +390,9 @@ class SleepTimerNotifier extends StateNotifier<SleepTimerState> {
         if (i < 2) await Future.delayed(const Duration(seconds: 1));
       }
     }
-    cancel();
+    if (mounted) {
+      cancel();
+    }
   }
 
   @override

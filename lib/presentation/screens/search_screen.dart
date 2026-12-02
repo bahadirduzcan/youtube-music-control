@@ -24,6 +24,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _hasSearched = false;
   String? _lastError;
   String? _playingVideoId;
+  int _searchSeq = 0;
 
   @override
   void initState() {
@@ -44,6 +45,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void _onSearchChanged(String query) {
     _debounceTimer?.cancel();
     if (query.trim().isEmpty) {
+      _searchSeq++;
       setState(() {
         _results = [];
         _hasSearched = false;
@@ -59,7 +61,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Future<void> _performSearch(String query) async {
+    _debounceTimer?.cancel();
     if (!mounted) return;
+    final reqSeq = ++_searchSeq;
     setState(() {
       _isLoading = true;
       _lastError = null;
@@ -67,7 +71,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
     try {
       final response = await ref.read(musicApiServiceProvider).search(query);
-      if (!mounted) return;
+      if (!mounted || reqSeq != _searchSeq) return;
       final items = _parseSearchResults(response);
       setState(() {
         _results = items;
@@ -75,7 +79,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         _hasSearched = true;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || reqSeq != _searchSeq) return;
       setState(() {
         _results = [];
         _isLoading = false;

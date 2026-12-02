@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 /// Tactile waveform scrubber with smooth local drag preview so seeking only
-/// fires network requests on tap or drag end instead of spamming every frame.
+/// fires network requests on tap or drag end, and repaints strictly on data
+/// or drag updates (zero idle 60fps CPU overhead).
 class WaveformProgressBar extends StatefulWidget {
   final double progress;
   final bool isPlaying;
@@ -29,9 +30,7 @@ class WaveformProgressBar extends StatefulWidget {
   State<WaveformProgressBar> createState() => _WaveformProgressBarState();
 }
 
-class _WaveformProgressBarState extends State<WaveformProgressBar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+class _WaveformProgressBarState extends State<WaveformProgressBar> {
   late final List<double> _barHeights;
   double? _dragProgress;
 
@@ -49,33 +48,6 @@ class _WaveformProgressBarState extends State<WaveformProgressBar>
       final raw = 0.25 + rng.nextDouble() * 0.75;
       return (raw * envelope).clamp(0.18, 0.96);
     });
-
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    );
-
-    if (widget.isPlaying) {
-      _controller.repeat();
-    }
-  }
-
-  @override
-  void didUpdateWidget(WaveformProgressBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isPlaying != oldWidget.isPlaying) {
-      if (widget.isPlaying) {
-        _controller.repeat();
-      } else {
-        _controller.stop();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
   }
 
   double _fractionForDx(double dx, double width) {
@@ -124,22 +96,16 @@ class _WaveformProgressBarState extends State<WaveformProgressBar>
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
-              child: AnimatedBuilder(
-                animation: _controller,
-                builder: (context, child) {
-                  return CustomPaint(
-                    size: Size(width, widget.height),
-                    painter: _WaveformPainter(
-                      barHeights: _barHeights,
-                      progress: effectiveProgress,
-                      isPlaying: widget.isPlaying,
-                      isDragging: _dragProgress != null,
-                      activeColor: widget.activeColor,
-                      inactiveColor: widget.inactiveColor,
-                      animationValue: _controller.value,
-                    ),
-                  );
-                },
+              child: CustomPaint(
+                size: Size(width, widget.height),
+                painter: _WaveformPainter(
+                  barHeights: _barHeights,
+                  progress: effectiveProgress,
+                  isPlaying: widget.isPlaying,
+                  isDragging: _dragProgress != null,
+                  activeColor: widget.activeColor,
+                  inactiveColor: widget.inactiveColor,
+                ),
               ),
             ),
           );
@@ -156,7 +122,6 @@ class _WaveformPainter extends CustomPainter {
   final bool isDragging;
   final Color activeColor;
   final Color inactiveColor;
-  final double animationValue;
 
   const _WaveformPainter({
     required this.barHeights,
@@ -165,7 +130,6 @@ class _WaveformPainter extends CustomPainter {
     required this.isDragging,
     required this.activeColor,
     required this.inactiveColor,
-    required this.animationValue,
   });
 
   @override
@@ -192,14 +156,7 @@ class _WaveformPainter extends CustomPainter {
       final barCenter = (barX + barWidth / 2) / size.width;
       final isActive = barCenter <= progress;
 
-      var heightMultiplier = barHeights[i];
-      if (isPlaying && !isDragging) {
-        final wave =
-            math.sin(animationValue * 2 * math.pi + i * 0.35) * 0.06;
-        heightMultiplier = (heightMultiplier + wave).clamp(0.18, 1.0);
-      }
-
-      final barHeight = maxBarHeight * heightMultiplier;
+      final barHeight = maxBarHeight * barHeights[i];
       final y = (size.height - barHeight) / 2;
       final rrect = RRect.fromRectAndRadius(
         Rect.fromLTWH(barX, y, barWidth, barHeight),
@@ -229,7 +186,6 @@ class _WaveformPainter extends CustomPainter {
     return oldDelegate.progress != progress ||
         oldDelegate.isPlaying != isPlaying ||
         oldDelegate.isDragging != isDragging ||
-        oldDelegate.animationValue != animationValue ||
         oldDelegate.activeColor != activeColor ||
         oldDelegate.inactiveColor != inactiveColor;
   }
