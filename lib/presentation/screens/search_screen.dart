@@ -23,6 +23,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _isLoading = false;
   bool _hasSearched = false;
   String? _lastError;
+  String? _playingVideoId;
 
   @override
   void initState() {
@@ -381,6 +382,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           if (renderer is Map && renderer['text'] is Map) {
             final runs = (renderer['text'] as Map)['runs'];
             if (runs is List) {
+              final artistRuns = <String>[];
               for (final run in runs) {
                 if (run is! Map) continue;
                 final nav = run['navigationEndpoint'];
@@ -390,26 +392,57 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   if (pageType != null &&
                       (pageType.contains('ARTIST') ||
                           pageType.contains('CHANNEL'))) {
-                    artist = run['text']?.toString();
-                    break;
+                    final t = run['text']?.toString().trim();
+                    if (t != null && t.isNotEmpty) artistRuns.add(t);
                   }
                 }
               }
+              if (artistRuns.isNotEmpty) {
+                artist = artistRuns.join(', ');
+              }
+
+              final durationPattern = RegExp(r'^\d+:\d{2}(:\d{2})?$');
+              // Extract duration from runs first
+              for (final run in runs.reversed) {
+                if (run is! Map) continue;
+                final text = run['text']?.toString().trim() ?? '';
+                if (durationPattern.hasMatch(text)) {
+                  duration ??= text;
+                  break;
+                }
+              }
+
+              // Fallback: split by ' • ' and pick first token that is neither a
+              // media-type label nor a duration/view-count string.
               if (artist == null) {
+                const typeLabels = {
+                  'şarkı',
+                  'song',
+                  'video',
+                  'albüm',
+                  'album',
+                  'ep',
+                  'single',
+                  'tekli',
+                  'podcast',
+                  'bölüm',
+                  'episode',
+                };
                 final texts = runs
                     .whereType<Map>()
                     .map((r) => r['text']?.toString() ?? '')
                     .toList();
-                final parts = texts.join('').split(' • ');
-                if (parts.length >= 2) {
-                  artist = parts[1];
-                }
-              }
-              for (final run in runs.reversed) {
-                if (run is! Map) continue;
-                final text = run['text']?.toString() ?? '';
-                if (RegExp(r'^\d+:\d{2}$').hasMatch(text)) {
-                  duration ??= text;
+                final parts = texts
+                    .join('')
+                    .split(' • ')
+                    .map((p) => p.trim())
+                    .where((p) => p.isNotEmpty)
+                    .toList();
+                for (final part in parts) {
+                  final lower = part.toLowerCase();
+                  if (typeLabels.contains(lower)) continue;
+                  if (durationPattern.hasMatch(part)) continue;
+                  artist = part;
                   break;
                 }
               }
@@ -491,13 +524,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Future<void> _playNow(String videoId, String title, ThemeConfig theme) async {
+    if (_playingVideoId != null) return;
     HapticFeedback.lightImpact();
+    setState(() => _playingVideoId = videoId);
+
     final l10n = AppLocalizations.of(context)!;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       theme.buildSnackBar(
         message: '${l10n.playing}: $title',
         icon: Icons.play_arrow_rounded,
-        duration: const Duration(seconds: 2),
+        duration: const Duration(seconds: 3),
       ),
     );
 
@@ -507,6 +544,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
+      setState(() => _playingVideoId = null);
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         theme.buildSnackBar(
@@ -723,17 +761,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
     if (title.trim().isEmpty) return const SizedBox.shrink();
 
+    final isPlayingThis = videoId != null && _playingVideoId == videoId;
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: videoId != null ? () => _playNow(videoId, title, theme) : null,
+        onTap: (videoId != null && _playingVideoId == null)
+            ? () => _playNow(videoId, title, theme)
+            : null,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: theme.cardColor,
+            color: isPlayingThis
+                ? theme.primaryColor.withValues(alpha: 0.12)
+                : theme.cardColor,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: theme.cardBorderColor),
+            border: Border.all(
+              color: isPlayingThis
+                  ? theme.primaryColor.withValues(alpha: 0.5)
+                  : theme.cardBorderColor,
+            ),
           ),
           child: Row(
             children: [
@@ -756,12 +804,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     child: Container(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(10),
-                        color: Colors.black.withValues(alpha: 0.25),
+                        color: Colors.black.withValues(alpha: 0.35),
                       ),
-                      child: const Icon(
-                        Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 24,
+                      child: Center(
+                        child: isPlayingThis
+                            ? SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  valueColor: AlwaysStoppedAnimation(
+                                    theme.primaryColor,
+                                  ),
+                                ),
+                              )
+                            : const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 24,
+                              ),
                       ),
                     ),
                   ),

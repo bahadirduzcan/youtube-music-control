@@ -214,6 +214,160 @@ void main() {
       expect(res.applied, isFalse);
       expect(res.actualVolume, 11);
     });
+
+    test('playNow polls queue until async insertion completes before jumping',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      var queuePollsAfterAdd = 0;
+      var added = false;
+      int? patchedIndex;
+      var playCalled = false;
+
+      server.listen((req) async {
+        if (req.uri.path.startsWith('/auth/')) {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'tok'}));
+        } else if (req.uri.path == '/api/v1/queue' && req.method == 'POST') {
+          added = true;
+          req.response.statusCode = HttpStatus.noContent;
+        } else if (req.uri.path == '/api/v1/queue' && req.method == 'GET') {
+          if (added) queuePollsAfterAdd++;
+          final items = <Map<String, dynamic>>[
+            {
+              'playlistPanelVideoRenderer': {
+                'videoId': 'old-0',
+                'selected': true,
+              },
+            },
+            // Only insert requested song on 3rd poll after POST (simulates Pear Desktop ~650ms async delay)
+            if (queuePollsAfterAdd >= 3)
+              {
+                'playlistPanelVideoRenderer': {
+                  'videoId': 'new-song-id',
+                  'selected': false,
+                },
+              },
+            {
+              'playlistPanelVideoRenderer': {
+                'videoId': 'old-1',
+                'selected': false,
+              },
+            },
+          ];
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'items': items}));
+        } else if (req.uri.path == '/api/v1/queue' && req.method == 'PATCH') {
+          final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+          patchedIndex = body['index'] as int?;
+          // Assert song was ALREADY present before PATCH was sent!
+          expect(queuePollsAfterAdd, greaterThanOrEqualTo(3));
+          req.response.statusCode = HttpStatus.noContent;
+        } else if (req.uri.path == '/api/v1/song') {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({
+              'title': 'New Song',
+              'artist': 'Artist',
+              'songDuration': 200,
+              'elapsedSeconds': 0,
+              'isPaused': true,
+            }));
+        } else if (req.uri.path == '/api/v1/play') {
+          playCalled = true;
+          req.response.statusCode = HttpStatus.noContent;
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      await api.playNow(
+        'new-song-id',
+        pollInterval: const Duration(milliseconds: 20),
+        pollTimeout: const Duration(seconds: 2),
+      );
+
+      expect(patchedIndex, 1);
+      expect(playCalled, isTrue);
+    });
+
+    test('playNow jumps directly when videoId is already in the queue',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+
+      var postQueueCalled = false;
+      int? patchedIndex;
+
+      server.listen((req) async {
+        if (req.uri.path.startsWith('/auth/')) {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({'accessToken': 'tok'}));
+        } else if (req.uri.path == '/api/v1/queue' && req.method == 'POST') {
+          postQueueCalled = true;
+          req.response.statusCode = HttpStatus.noContent;
+        } else if (req.uri.path == '/api/v1/queue' && req.method == 'GET') {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({
+              'items': [
+                {
+                  'playlistPanelVideoRenderer': {
+                    'videoId': 'curr-0',
+                    'selected': true,
+                  },
+                },
+                {
+                  'playlistPanelVideoRenderer': {
+                    'videoId': 'already-in-queue',
+                    'selected': false,
+                  },
+                },
+              ],
+            }));
+        } else if (req.uri.path == '/api/v1/queue' && req.method == 'PATCH') {
+          final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+          patchedIndex = body['index'] as int?;
+          req.response.statusCode = HttpStatus.noContent;
+        } else if (req.uri.path == '/api/v1/song') {
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..write(jsonEncode({
+              'title': 'Existing',
+              'artist': 'Artist',
+              'songDuration': 180,
+              'elapsedSeconds': 0,
+              'isPaused': false,
+            }));
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final api = MusicApiService(
+        host: '127.0.0.1',
+        port: server.port,
+        authId: 'bahadir',
+      );
+      addTearDown(api.dispose);
+
+      await api.playNow('already-in-queue');
+      expect(postQueueCalled, isFalse);
+      expect(patchedIndex, 1);
+    });
   });
 
   group('Models & Validators', () {

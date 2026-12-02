@@ -1019,42 +1019,137 @@ class MusicApiService {
         body: {'videoId': videoId, 'insertPosition': insertPosition});
   }
 
-  /// Play a video immediately
-  Future<void> playNow(String videoId) async {
-    // 1. Get current queue to find the current playing index
-    int currentIndex = -1;
-    try {
-      final queue = await getQueue();
-      if (queue != null && queue['items'] is List) {
-        final items = queue['items'] as List;
-        for (int i = 0; i < items.length; i++) {
-          final item = items[i];
-          if (item is Map) {
-            final wrapperRenderer = item['playlistPanelVideoWrapperRenderer'];
-            final primaryRenderer = (wrapperRenderer is Map && wrapperRenderer['primaryRenderer'] is Map)
-                ? (wrapperRenderer['primaryRenderer'] as Map)['playlistPanelVideoRenderer']
-                : null;
-            final renderer = item['playlistPanelVideoRenderer'] ?? primaryRenderer;
-            if (renderer is Map && renderer['selected'] == true) {
-              currentIndex = i;
-              break;
-            }
-          }
+  /// Extracts ordered `(videoId, selected)` info from a Pear Desktop queue map.
+  ({List<String?> videoIds, int selectedIndex}) _extractQueueSnapshot(
+    Map<String, dynamic>? queue,
+  ) {
+    final videoIds = <String?>[];
+    int selectedIndex = -1;
+    if (queue == null || queue['items'] is! List) {
+      return (videoIds: videoIds, selectedIndex: selectedIndex);
+    }
+
+    final items = queue['items'] as List;
+    for (int i = 0; i < items.length; i++) {
+      final item = items[i];
+      String? vid;
+      bool isSelected = false;
+      if (item is Map) {
+        final wrapperRenderer = item['playlistPanelVideoWrapperRenderer'];
+        final primaryRenderer = (wrapperRenderer is Map &&
+                wrapperRenderer['primaryRenderer'] is Map)
+            ? (wrapperRenderer['primaryRenderer']
+                as Map)['playlistPanelVideoRenderer']
+            : null;
+        final renderer = item['playlistPanelVideoRenderer'] ?? primaryRenderer;
+        if (renderer is Map) {
+          vid = renderer['videoId']?.toString();
+          isSelected = renderer['selected'] == true;
         }
       }
-    } catch (_) {}
-
-    // 2. Add song after current position
-    await addToQueue(videoId, insertPosition: 'INSERT_AFTER_CURRENT_VIDEO');
-    await Future.delayed(const Duration(milliseconds: 300));
-
-    // 3. Jump directly to the new song's index
-    if (currentIndex >= 0) {
-      await setQueueIndex(currentIndex + 1);
-    } else {
-      // Fallback: use next if we couldn't determine the index
-      await sendControl('next');
+      videoIds.add(vid);
+      if (isSelected) selectedIndex = i;
     }
+    return (videoIds: videoIds, selectedIndex: selectedIndex);
+  }
+
+  /// Play a video immediately by verifying its actual queue index before jumping.
+  Future<void> playNow(
+    String videoId, {
+    Duration pollInterval = const Duration(milliseconds: 180),
+    Duration pollTimeout = const Duration(milliseconds: 4000),
+  }) async {
+    // 1. Read current queue snapshot before inserting
+    Map<String, dynamic>? beforeQueue;
+    try {
+      beforeQueue = await getQueue();
+    } catch (_) {}
+    final beforeSnap = _extractQueueSnapshot(beforeQueue);
+
+    // If the requested track is ALREADY in the queue, jump directly without
+    // creating duplicates or waiting for async insertion.
+    final existingIndex = beforeSnap.videoIds.indexOf(videoId);
+    if (existingIndex >= 0) {
+      if (existingIndex == beforeSnap.selectedIndex) {
+        await _post('/api/v1/play');
+      } else {
+        await setQueueIndex(existingIndex);
+        await _ensurePlayingAfterSwitch();
+      }
+      await refreshStatus();
+      return;
+    }
+
+    // 2. Insert right after current track (or at end if queue is empty)
+    final insertPosition = beforeSnap.videoIds.isEmpty
+        ? 'INSERT_AT_END'
+        : 'INSERT_AFTER_CURRENT_VIDEO';
+    await addToQueue(videoId, insertPosition: insertPosition);
+
+    // 3. Poll GET /api/v1/queue until the new videoId actually appears.
+    //    Pear Desktop returns HTTP 204 immediately (~1ms) while inserting
+    //    into YouTube Music's queue asynchronously (~400-1200ms).
+    int? targetIndex;
+    final deadline = DateTime.now().add(pollTimeout);
+    while (DateTime.now().isBefore(deadline) && !_disposed) {
+      await Future.delayed(pollInterval);
+      if (_disposed) return;
+
+      Map<String, dynamic>? queue;
+      try {
+        queue = await getQueue();
+      } catch (_) {
+        continue;
+      }
+      final snap = _extractQueueSnapshot(queue);
+      final expectedAfter = snap.selectedIndex >= 0
+          ? snap.selectedIndex + 1
+          : (beforeSnap.selectedIndex >= 0 ? beforeSnap.selectedIndex + 1 : 0);
+
+      if (expectedAfter >= 0 &&
+          expectedAfter < snap.videoIds.length &&
+          snap.videoIds[expectedAfter] == videoId) {
+        targetIndex = expectedAfter;
+        break;
+      }
+
+      // Fallback: find videoId anywhere in the updated queue (closest to expectedAfter)
+      final matches = <int>[];
+      for (int i = 0; i < snap.videoIds.length; i++) {
+        if (snap.videoIds[i] == videoId) {
+          matches.add(i);
+        }
+      }
+      if (matches.isNotEmpty) {
+        matches.sort(
+          (a, b) => (a - expectedAfter).abs().compareTo((b - expectedAfter).abs()),
+        );
+        targetIndex = matches.first;
+        break;
+      }
+    }
+
+    if (targetIndex == null) {
+      throw MusicServiceException(
+        'Track was queued but did not appear in queue in time',
+      );
+    }
+
+    // 4. Jump to the verified queue index & ensure playback starts
+    await setQueueIndex(targetIndex);
+    await _ensurePlayingAfterSwitch();
+    await refreshStatus();
+  }
+
+  Future<void> _ensurePlayingAfterSwitch() async {
+    await Future.delayed(const Duration(milliseconds: 350));
+    if (_disposed) return;
+    try {
+      final status = await getStatus();
+      if (!_disposed && status.state != PlaybackState.playing) {
+        await _post('/api/v1/play');
+      }
+    } catch (_) {}
   }
 
   /// Set queue index to play a specific position in the queue
